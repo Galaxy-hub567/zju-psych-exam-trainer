@@ -3,17 +3,25 @@ import { BookOpenCheck, Check, Eye, EyeOff, Layers, RotateCw, Search, Sparkles }
 import { api } from '../api';
 import { MathText } from '../components/MathText';
 import { useToast } from '../components/Toast';
-import type { CourseName, GlossaryTerm } from '../types';
+import type { CourseItem, CourseName, GlossaryTerm } from '../types';
 
 interface GlossaryViewProps {
+  courses?: CourseItem[];
   glossary: GlossaryTerm[];
   onRefresh: () => void;
 }
 
-const COURSES: ('全部' | CourseName)[] = ['全部', '认知心理学', '发展心理学', '心理测量'];
+const DEFAULT_COURSES: CourseName[] = ['认知心理学', '发展心理学', '心理测量'];
 
-export const GlossaryView: React.FC<GlossaryViewProps> = ({ glossary, onRefresh }) => {
+export const GlossaryView: React.FC<GlossaryViewProps> = ({ courses = [], glossary, onRefresh }) => {
   const toast = useToast();
+  const courseList = useMemo<('全部' | CourseName)[]>(() => {
+    const names = courses.length > 0 ? courses.map((c) => c.name) : [...DEFAULT_COURSES];
+    for (const g of glossary) {
+      if (g.course && !names.includes(g.course)) names.push(g.course);
+    }
+    return ['全部', ...names];
+  }, [courses, glossary]);
   const [courseFilter, setCourseFilter] = useState<'全部' | CourseName>('全部');
   const [stateFilter, setStateFilter] = useState<'all' | 'unseen' | 'learning' | 'known'>('all');
   const [query, setQuery] = useState('');
@@ -106,7 +114,7 @@ export const GlossaryView: React.FC<GlossaryViewProps> = ({ glossary, onRefresh 
               全站双语核心术语库与 5 分钟 3D 闪卡快刷
             </h1>
             <p className="text-xs text-[var(--text-muted)] mt-1">
-              覆盖三门课 232 个高频英文词汇、缩写与防混辨析，专治《认知心理学》考场英文词卡壳。
+              覆盖全部已建课程共 {glossary.length} 个高频英文词汇、缩写与防混辨析，专治闭卷考场英文术语卡壳。
             </p>
           </div>
 
@@ -145,7 +153,7 @@ export const GlossaryView: React.FC<GlossaryViewProps> = ({ glossary, onRefresh 
         {/* Stats & Filters */}
         <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[var(--line)]">
           <div className="flex flex-wrap items-center gap-1.5">
-            {COURSES.map((c) => (
+            {courseList.map((c) => (
               <button
                 key={c}
                 type="button"

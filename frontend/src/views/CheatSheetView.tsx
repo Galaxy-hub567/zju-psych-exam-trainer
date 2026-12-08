@@ -3,19 +3,24 @@ import { BookMarked, FlaskConical, Printer, ShieldAlert, Sigma, Star, Trash2 } f
 import { api } from '../api';
 import { MathText } from '../components/MathText';
 import { useToast } from '../components/Toast';
-import type { CheatSheetsData, CourseName, GlossaryTerm, StarredItem } from '../types';
+import type { CheatSheetsData, CourseItem, CourseName, GlossaryTerm, StarredItem } from '../types';
 
 interface CheatSheetViewProps {
+  courses?: CourseItem[];
   data: CheatSheetsData | null;
   stars: StarredItem[];
   glossary: GlossaryTerm[];
   onRefreshStars: () => void;
 }
 
-const COURSES: ('全部' | CourseName)[] = ['全部', '认知心理学', '发展心理学', '心理测量'];
+const DEFAULT_COURSES: CourseName[] = ['认知心理学', '发展心理学', '心理测量'];
 
-export const CheatSheetView: React.FC<CheatSheetViewProps> = ({ data, stars, glossary, onRefreshStars }) => {
+export const CheatSheetView: React.FC<CheatSheetViewProps> = ({ courses = [], data, stars, glossary, onRefreshStars }) => {
   const toast = useToast();
+  const courseList = useMemo<('全部' | CourseName)[]>(
+    () => ['全部', ...(courses.length > 0 ? courses.map((c) => c.name) : DEFAULT_COURSES)],
+    [courses]
+  );
   const [course, setCourse] = useState<'全部' | CourseName>('全部');
   const [maskDefs, setMaskDefs] = useState(false);
 
@@ -67,7 +72,7 @@ export const CheatSheetView: React.FC<CheatSheetViewProps> = ({ data, stars, glo
         </div>
 
         <div className="flex flex-wrap items-center gap-2 print:hidden">
-          {COURSES.map((c) => (
+          {courseList.map((c) => (
             <button
               key={c}
               type="button"

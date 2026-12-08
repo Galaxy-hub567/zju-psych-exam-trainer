@@ -1,0 +1,211 @@
+[
+  {
+    "id": "vid-cog-01",
+    "course": "认知心理学",
+    "topic": "绪论与研究方法",
+    "title": "CrashCourse 心理学短视频：心理学实验设计与研究方法（10min）",
+    "provider": "youtube",
+    "url": "https://www.youtube.com/watch?v=hFV71QPvX2I",
+    "embed_url": "https://www.youtube-nocookie.com/embed/hFV71QPvX2I",
+    "duration": "10:50",
+    "note": "动画速通操作性定义、随机分组、实验法 vs 相关法（支持开启中文字幕）"
+  },
+  {
+    "id": "vid-cog-02",
+    "course": "认知心理学",
+    "topic": "认知神经科学",
+    "title": "CrashCourse 动画精讲：大脑结构、功能定位与脑损伤案例",
+    "provider": "youtube",
+    "url": "https://www.youtube.com/watch?v=vHrmiy4W9C0",
+    "embed_url": "https://www.youtube-nocookie.com/embed/vHrmiy4W9C0",
+    "duration": "12:34",
+    "note": "可视化看懂大脑皮层分区、海马/额叶/杏仁核与经典裂脑案例"
+  },
+  {
+    "id": "vid-cog-03",
+    "course": "认知心理学",
+    "topic": "视觉与视知觉",
+    "title": "CrashCourse 动画精讲：感觉阈限、信号检测与视知觉加工",
+    "provider": "youtube",
+    "url": "https://www.youtube.com/watch?v=unWnZvXJH2o",
+    "embed_url": "https://www.youtube-nocookie.com/embed/unWnZvXJH2o",
+    "duration": "10:45",
+    "note": "绝对阈限、韦伯定律、信号检测论与自下而上/自上而下加工"
+  },
+  {
+    "id": "vid-cog-04",
+    "course": "认知心理学",
+    "topic": "客体与面孔识别",
+    "title": "CrashCourse 视觉知觉短片：格式塔组织与视觉识别通路",
+    "provider": "youtube",
+    "url": "https://www.youtube.com/watch?v=unWnZvXJH2o",
+    "embed_url": "https://www.youtube-nocookie.com/embed/unWnZvXJH2o",
+    "duration": "10:45",
+    "note": "配合本单元腹侧 What / 背侧 Where 通路与格式塔接近性原则复习"
+  },
+  {
+    "id": "vid-cog-05",
+    "course": "认知心理学",
+    "topic": "选择性与分散性注意",
+    "title": "CrashCourse 意识与注意短片：鸡尾酒会效应与非注意视盲",
+    "provider": "youtube",
+    "url": "https://www.youtube.com/watch?v=jReX7qKU2yc",
+    "embed_url": "https://www.youtube-nocookie.com/embed/jReX7qKU2yc",
+    "duration": "09:50",
+    "note": "直观呈现看不见的大猩猩、选择性注意过滤与双通道加工"
+  },
+  {
+    "id": "vid-cog-06",
+    "course": "认知心理学",
+    "topic": "意识与元认知",
+    "title": "CrashCourse 意识精讲：无意识加工、盲视与注意瞬脱",
+    "provider": "youtube",
+    "url": "https://www.youtube.com/watch?v=jReX7qKU2yc",
+    "embed_url": "https://www.youtube-nocookie.com/embed/jReX7qKU2yc",
+    "duration": "09:50",
+    "note": "快速区分前意识、无意识启动、变化盲与非注意视盲"
+  },
+  {
+    "id": "vid-cog-07",
+    "course": "认知心理学",
+    "topic": "感觉、短时与工作记忆",
+    "title": "CrashCourse 记忆动画 #13：编码、工作记忆与组块策略",
+    "provider": "youtube",
+    "url": "https://www.youtube.com/watch?v=bHXejJzHcdY",
+    "embed_url": "https://www.youtube-nocookie.com/embed/bHXejJzHcdY",
+    "duration": "09:56",
+    "note": "感觉记忆、巴德利工作记忆模型、外显 vs 内隐记忆与组块"
+  },
+  {
+    "id": "vid-cog-08",
+    "course": "认知心理学",
+    "topic": "长时记忆与遗忘",
+    "title": "CrashCourse 遗忘动画 #14：提取线索、干扰与错误记忆",
+    "provider": "youtube",
+    "url": "https://www.youtube.com/watch?v=HVWbrNls-Kw",
+    "embed_url": "https://www.youtube-nocookie.com/embed/HVWbrNls-Kw",
+    "duration": "09:53",
+    "note": "前摄/倒摄干扰、误导信息效应、DRM 与目击者证词偏差"
+  },
+  {
+    "id": "vid-cog-09",
+    "course": "认知心理学",
+    "topic": "语义知识与心理表象",
+    "title": "CrashCourse 思维动画 #15：概念原型、功能固化与心理定势",
+    "provider": "youtube",
+    "url": "https://www.youtube.com/watch?v=R-sVnmmw6WY",
+    "embed_url": "https://www.youtube-nocookie.com/embed/R-sVnmmw6WY",
+    "duration": "10:40",
+    "note": "原型理论、功能固化、Mental Set 与启发式认知偏差（历年卷高频！）"
+  },
+  {
+    "id": "vid-cog-10",
+    "course": "认知心理学",
+    "topic": "语言、问题解决与个体差异",
+    "title": "CrashCourse 语言动画 #16：音素/语素、语言脑区与沃尔夫假说",
+    "provider": "youtube",
+    "url": "https://www.youtube.com/watch?v=s9shPouRWCs",
+    "embed_url": "https://www.youtube-nocookie.com/embed/s9shPouRWCs",
+    "duration": "10:15",
+    "note": "语言层级结构、布洛卡/韦尼克区与语言相对论实例"
+  },
+  {
+    "id": "vid-dev-01",
+    "course": "发展心理学",
+    "topic": "皮亚杰与认知发展",
+    "title": "Sprouts 5 分钟极简动画：皮亚杰认知发展四阶段（必看！）",
+    "provider": "youtube",
+    "url": "https://www.youtube.com/watch?v=IivQlSkPTDU",
+    "embed_url": "https://www.youtube-nocookie.com/embed/IivQlSkPTDU",
+    "duration": "06:55",
+    "note": "手绘白板动画把图式、同化、顺应、客体永久性与守恒讲得极透彻"
+  },
+  {
+    "id": "vid-dev-01b",
+    "course": "发展心理学",
+    "topic": "皮亚杰与认知发展",
+    "title": "CrashCourse 发展动画 #18：皮亚杰 vs 维果茨基与最近发展区",
+    "provider": "youtube",
+    "url": "https://www.youtube.com/watch?v=8nz2dtv--ok",
+    "embed_url": "https://www.youtube-nocookie.com/embed/8nz2dtv--ok",
+    "duration": "09:51",
+    "note": "三山实验、守恒任务与维果茨基社会文化内化框架对比"
+  },
+  {
+    "id": "vid-dev-02",
+    "course": "发展心理学",
+    "topic": "性别、依恋与同伴家庭",
+    "title": "Sprouts 6 分钟动画：依恋理论与 Ainsworth 陌生情境四大类型",
+    "provider": "youtube",
+    "url": "https://www.youtube.com/watch?v=kwEdz0gMyhY",
+    "embed_url": "https://www.youtube-nocookie.com/embed/kwEdz0gMyhY",
+    "duration": "07:36",
+    "note": "直观区分安全型、回避型、反抗型与混乱型依恋行为表现"
+  },
+  {
+    "id": "vid-dev-02b",
+    "course": "发展心理学",
+    "topic": "性别、依恋与同伴家庭",
+    "title": "CrashCourse 发展动画 #19：哈洛恒河猴、依恋与四大教养方式",
+    "provider": "youtube",
+    "url": "https://www.youtube.com/watch?v=YcQg1EshfIE",
+    "embed_url": "https://www.youtube-nocookie.com/embed/YcQg1EshfIE",
+    "duration": "10:00",
+    "note": "Harlow 绒布母猴接触安慰 + Baumrind 权威/专制/溺爱/忽视型教养"
+  },
+  {
+    "id": "vid-dev-03",
+    "course": "发展心理学",
+    "topic": "道德发展",
+    "title": "CrashCourse 青春期与毕生动画 #20：埃里克森八阶段与科尔伯格道德发展",
+    "provider": "youtube",
+    "url": "https://www.youtube.com/watch?v=PivjxAU4GN0",
+    "embed_url": "https://www.youtube-nocookie.com/embed/PivjxAU4GN0",
+    "duration": "10:19",
+    "note": "青少年同一性危机、Erikson 心理社会八阶段与道德推理三水平"
+  },
+  {
+    "id": "vid-dev-04",
+    "course": "发展心理学",
+    "topic": "语言发展",
+    "title": "CrashCourse 语言习得短片：婴儿语音知觉与语法过度规则化",
+    "provider": "youtube",
+    "url": "https://www.youtube.com/watch?v=s9shPouRWCs",
+    "embed_url": "https://www.youtube-nocookie.com/embed/s9shPouRWCs",
+    "duration": "10:15",
+    "note": "一岁前世界公民语音区分、电报句与普遍语法证据"
+  },
+  {
+    "id": "vid-mea-00",
+    "course": "心理测量",
+    "topic": "心理测量数学基础",
+    "title": "StatQuest 极简动画：5 分钟彻底搞懂正态分布与标准差（高赞！）",
+    "provider": "youtube",
+    "url": "https://www.youtube.com/watch?v=rzFX5NWojp0",
+    "embed_url": "https://www.youtube-nocookie.com/embed/rzFX5NWojp0",
+    "duration": "05:31",
+    "note": "零数学基础也能秒懂钟形曲线、±1σ(68.26%) 与 Z/T 分数换算直觉"
+  },
+  {
+    "id": "vid-mea-01",
+    "course": "心理测量",
+    "topic": "智力与能力测验",
+    "title": "CrashCourse 测量动画 #23：智商测验史、g 因素与比率/离差智商",
+    "provider": "youtube",
+    "url": "https://www.youtube.com/watch?v=9xTz3QjcloI",
+    "embed_url": "https://www.youtube-nocookie.com/embed/9xTz3QjcloI",
+    "duration": "12:08",
+    "note": "比奈-西蒙 MA/CA×100、韦氏离差智商 100+15Z、流体/晶体智力与弗林效应"
+  },
+  {
+    "id": "vid-mea-02",
+    "course": "心理测量",
+    "topic": "人格与临床测验",
+    "title": "CrashCourse 人格测量动画 #22：自陈量表、MMPI 与投射测验",
+    "provider": "youtube",
+    "url": "https://www.youtube.com/watch?v=sUrV6oZ3zsk",
+    "embed_url": "https://www.youtube-nocookie.com/embed/sUrV6oZ3zsk",
+    "duration": "10:33",
+    "note": "大五人格、客观自陈测验 vs 罗夏墨迹/TAT 投射测验优缺点对照"
+  }
+]

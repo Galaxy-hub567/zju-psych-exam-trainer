@@ -53,7 +53,7 @@ export const AiTutorDrawer: React.FC<AiTutorDrawerProps> = ({
   const [messages, setMessages] = useState<ChatMsg[]>([
     {
       role: 'assistant',
-      text: '你好！我是你的 **Gemini 心理学冲刺助教**。我已经自动同步了你当前正在看的科目与考点——遇到看不懂的英文术语、实验范式、计算步骤或历年卷大题，直接点下方快捷提问或打字问我。',
+      text: '你好！我是你的 **Gemini 专业课冲刺助教**。我已经自动同步了你当前正在看的科目与考点——遇到看不懂的英文术语、实验范式、公式推导或历年卷大题，直接点下方快捷提问或打字问我。',
     },
   ]);
 
@@ -275,10 +275,10 @@ export const AiTutorDrawer: React.FC<AiTutorDrawerProps> = ({
                     className="w-full px-3 py-1.5 rounded-xl border border-[var(--line-mid)] bg-[var(--surface)] text-[var(--text)]"
                   >
                     {(aiStatus?.supported_models || [
-                      { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash（默认 · 均衡快速）' },
-                      { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite（极速轻量）' },
-                      { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon（最新最强深度推理）' },
-                      { id: 'gemini-4-neon', label: 'Gemini 4 Neon（高效旗舰推理）' },
+                      { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash（默认 · 免费层可用 · 均衡快速）' },
+                      { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite（免费层可用 · 极速轻量）' },
+                      { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon（需付费层 · 最新最强深度推理）' },
+                      { id: 'gemini-4-neon', label: 'Gemini 4 Neon（需付费层 · 高效旗舰推理）' },
                     ]).map((m) => (
                       <option key={m.id} value={m.id}>
                         {m.label}
@@ -373,7 +373,7 @@ export const AiTutorDrawer: React.FC<AiTutorDrawerProps> = ({
                 </div>
               ))}
               {sending && (
-                <div className="text-xs text-[var(--text-muted)] px-2 animate-pulse">Gemini 正在结合浙大考纲思考…</div>
+                <div className="text-xs text-[var(--text-muted)] px-2 animate-pulse">Gemini 正在结合当前课程考纲思考…</div>
               )}
             </div>
 

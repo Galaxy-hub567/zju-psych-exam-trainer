@@ -409,6 +409,73 @@ class TrainerBackendTest(unittest.TestCase):
         finally:
             trainer_app.ai_client.call_gemini = orig_call
 
+    def test_11_multi_course_studio_and_video_crud(self) -> None:
+        # 1. List initial 3 courses & seeded videos
+        sc, courses = self._req("GET", "/api/courses")
+        self.assertEqual(sc, 200)
+        self.assertEqual(len(courses), 3)
+        sc, vids = self._req("GET", "/api/videos")
+        self.assertEqual(sc, 200)
+        self.assertGreaterEqual(len(vids), 15)
+
+        # 2. Create a next-semester course
+        sc, created = self._req("POST", "/api/courses/create", {
+            "name": "神经科学导论",
+            "semester": "2026–2027 秋冬",
+            "accent": "rose",
+            "weight_label": "期末占比 60%",
+            "subtitle": "动作电位 / 突触 / 神经环路",
+        })
+        self.assertEqual(sc, 200)
+        self.assertTrue(created["ok"])
+
+        # Overview dynamically includes the new course
+        _, ov = self._req("GET", "/api/overview")
+        self.assertIn("神经科学导论", [c["course"] for c in ov["courses"]])
+
+        # 3. Add a custom lesson, Bilibili video, and custom past exam
+        sc, ml = self._req("POST", "/api/lessons/create", {
+            "course": "神经科学导论",
+            "topic": "动作电位与离子通道",
+            "plain_summary": "钠离子内流去极化，钾离子外流复极化。",
+            "bilingual_key_points": ["**去极化 (Depolarization)**：电压门控钠通道开放"],
+        })
+        self.assertEqual(sc, 200)
+
+        sc, bv = self._req("POST", "/api/videos/create", {
+            "course": "神经科学导论",
+            "topic": "动作电位与离子通道",
+            "title": "B站动作电位精讲",
+            "url": "https://www.bilibili.com/video/BV1xx411c7mD",
+            "duration": "12:00",
+        })
+        self.assertEqual(sc, 200)
+        self.assertEqual(bv["provider"], "bilibili")
+        self.assertIn("player.bilibili.com", bv["embed_url"])
+
+        sc, pe = self._req("POST", "/api/past-exams/create", {
+            "course": "神经科学导论",
+            "year_label": "2025–2026 回忆卷",
+            "title": "神经科学导论期末真题",
+            "content": "一、简答题\n1. 简述静息电位与动作电位的离子机制。",
+        })
+        self.assertEqual(sc, 200)
+        _, all_pe = self._req("GET", "/api/past-exams")
+        self.assertTrue(any(a["course"] == "神经科学导论" for a in all_pe["archives"]))
+
+        # 4. Export & delete & re-import Course Pack
+        sc, pack = self._req("GET", "/api/courses/export-pack?course=" + urllib.parse.quote("神经科学导论"))
+        self.assertEqual(sc, 200)
+        self.assertGreaterEqual(len(pack["micro_lessons"]), 2)
+        self.assertEqual(len(pack["videos"]), 1)
+
+        sc, dl = self._req("POST", "/api/courses/delete", {"name": "神经科学导论"})
+        self.assertEqual(sc, 200)
+        sc, imp = self._req("POST", "/api/courses/import-pack", pack)
+        self.assertEqual(sc, 200)
+        self.assertEqual(imp["course"], "神经科学导论")
+        self.assertEqual(imp["videos"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

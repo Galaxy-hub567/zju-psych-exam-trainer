@@ -20,9 +20,10 @@ import {
 import { api } from '../api';
 import { QuestionRunner } from '../components/QuestionRunner';
 import { useToast } from '../components/Toast';
-import type { CourseName, GlossaryTerm, PastExamBlock, PastExamsPayload, Question, StarredItem } from '../types';
+import type { CourseItem, CourseName, GlossaryTerm, PastExamBlock, PastExamsPayload, Question, StarredItem } from '../types';
 
 interface PastExamsViewProps {
+  courses?: CourseItem[];
   data: PastExamsPayload | null;
   glossary: GlossaryTerm[];
   stars?: StarredItem[];
@@ -34,9 +35,10 @@ interface PastExamsViewProps {
   onRefresh: () => void;
 }
 
-const COURSES: CourseName[] = ['认知心理学', '发展心理学', '心理测量'];
+const DEFAULT_COURSES: CourseName[] = ['认知心理学', '发展心理学', '心理测量'];
 
 export const PastExamsView: React.FC<PastExamsViewProps> = ({
+  courses = [],
   data,
   glossary,
   stars = [],
@@ -48,6 +50,13 @@ export const PastExamsView: React.FC<PastExamsViewProps> = ({
   onRefresh,
 }) => {
   const toast = useToast();
+  const courseList = useMemo<CourseName[]>(() => {
+    const names = courses.length > 0 ? courses.map((c) => c.name) : [...DEFAULT_COURSES];
+    for (const a of data?.archives || []) {
+      if (a.course && !names.includes(a.course)) names.push(a.course);
+    }
+    return names;
+  }, [courses, data]);
   const [course, setCourse] = useState<CourseName>(initialCourse);
   const [tab, setTab] = useState<'papers' | 'drill' | 'ranking'>(initialTab);
   const [selectedArchiveId, setSelectedArchiveId] = useState<string>(initialArchiveId || '');
@@ -176,7 +185,8 @@ export const PastExamsView: React.FC<PastExamsViewProps> = ({
     });
   }, [activeArchive, paperSearch]);
 
-  const zc = course === '认知心理学' ? 'zone-cog' : course === '发展心理学' ? 'zone-dev' : 'zone-mea';
+  const curCourseMeta = courses.find((c) => c.name === course);
+  const zc = `zone-${curCourseMeta?.accent || (course === '认知心理学' ? 'mint' : course === '发展心理学' ? 'coral' : 'sky')}`;
 
   return (
     <div className={`space-y-6 ${zc}`}>
@@ -200,7 +210,7 @@ export const PastExamsView: React.FC<PastExamsViewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
-            {COURSES.map((c) => (
+            {courseList.map((c) => (
               <button
                 key={c}
                 type="button"
@@ -482,7 +492,9 @@ export const PastExamsView: React.FC<PastExamsViewProps> = ({
                 )}
               </>
             ) : (
-              <div className="py-12 text-center text-sm text-[var(--text-muted)]">请选择左侧历年原卷</div>
+              <div className="py-12 text-center text-sm text-[var(--text-muted)]">
+                《{course}》暂未录入历年原卷，可前往左侧「课程工坊 → ④ 录入新课程历年卷」上传或粘贴原卷全文，立即支持遮罩背题。
+              </div>
             )}
           </div>
         </div>

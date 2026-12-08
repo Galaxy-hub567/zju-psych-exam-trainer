@@ -7,7 +7,9 @@ import {
   Calendar,
   Check,
   FileText,
+  Film,
   Flame,
+  FolderPlus,
   Pause,
   Play,
   RotateCcw,
@@ -19,21 +21,25 @@ import {
 } from 'lucide-react';
 import { api } from '../api';
 import { useToast } from '../components/Toast';
-import type { CourseName, MicroLesson, OverviewData, PastExamsPayload, SrsDueData } from '../types';
+import type { CourseItem, CourseName, MicroLesson, OverviewData, PastExamsPayload, SrsDueData } from '../types';
 import { ambientAudio, type AmbientSoundKind } from '../utils/ambientAudio';
 
 interface DashboardViewProps {
+  courses: CourseItem[];
   overview: OverviewData | null;
   lessons: MicroLesson[];
   pastExams?: PastExamsPayload | null;
   srsDue?: SrsDueData | null;
   starsCount?: number;
+  videosCount?: number;
+  activeSemester?: string;
   onGoLearn: (course: string, topic: string) => void;
   onGoPastExams: (course: CourseName, archiveId?: string, subTab?: 'papers' | 'drill' | 'ranking') => void;
   onGoCheatSheet: () => void;
   onGoReview: () => void;
   onGoExam: (course: string, kind: 'past' | 'blind') => void;
   onGoGlossary: () => void;
+  onGoStudio: () => void;
   onRefresh: () => void;
 }
 
@@ -49,56 +55,22 @@ const DAY_PLAN = Array.from({ length: 20 }, (_, i) => {
   };
 });
 
-const COURSE_META: {
-  course: CourseName;
-  num: string;
-  zoneClass: string;
-  weight: string;
-  subtitle: string;
-  benefit: string;
-  firstTopic: string;
-}[] = [
-  {
-    course: '认知心理学',
-    num: '01 · COGNITIVE',
-    zoneClass: 'zone-cog',
-    weight: 'Day 1–7 · 期末占比 60%',
-    subtitle: '记忆 / 注意 / 实验范式',
-    benefit: '攻克英文术语卡壳与「6选5 / 4选3」大题骨架，优先抢下最大分值。',
-    firstTopic: '研究方法与认知神经科学基础',
-  },
-  {
-    course: '发展心理学',
-    num: '02 · DEVELOPMENTAL',
-    zoneClass: 'zone-dev',
-    weight: 'Day 8–13 · 期末占比 50%',
-    subtitle: '研究设计 / 理论流派 / 毕生发展',
-    benefit: '厘清皮亚杰、维果茨基与埃里克森易混阶段，名解填空直接套模板。',
-    firstTopic: '发展研究方法与设计（横断/纵向/序列）',
-  },
-  {
-    course: '心理测量',
-    num: '03 · PSYCHOMETRICS',
-    zoneClass: 'zone-mea',
-    weight: 'Day 14–17 · 期末占比 30%',
-    subtitle: 'CTT / 信效度 / IRT 模型',
-    benefit: '交互滑块秒懂 ICC 曲线与分数换算，公式连算题套路一次打通。',
-    firstTopic: '测量本质与常模分数换算',
-  },
-];
-
 export const DashboardView: React.FC<DashboardViewProps> = ({
+  courses,
   overview,
   lessons,
   pastExams,
   srsDue,
   starsCount = 0,
+  videosCount = 0,
+  activeSemester = '全部学期',
   onGoLearn,
   onGoPastExams,
   onGoCheatSheet,
   onGoReview,
   onGoExam,
   onGoGlossary,
+  onGoStudio,
   onRefresh,
 }) => {
   const toast = useToast();
@@ -161,7 +133,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     selectedDay <= 17
       ? [
           {
-            title: '微块 1（30 min）：极速双语微课 + 交互图解',
+            title: '微块 1（30 min）：极速双语微课 + 90s 短视频 + 交互图解',
             desc: dayLessons.length
               ? `今日主攻：${dayLessons.map((d) => d.topic).join('、')}`
               : `进入《${dayMeta.course}》精简 3 分钟微课卡`,
@@ -207,44 +179,63 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           },
         ];
 
-  const totalTopics = overview?.topic_heatmap.length || 34;
-  const masteredTopics = overview?.topic_heatmap.filter((t) => t.status === 'mastered').length || 0;
+  const activeCourseNames = new Set(courses.map((c) => c.name));
+  const filteredHeatmap = (overview?.topic_heatmap || []).filter((t) =>
+    activeCourseNames.size === 0 ? true : activeCourseNames.has(t.course)
+  );
+  const totalTopics = filteredHeatmap.length || lessons.length || 34;
+  const masteredTopics = filteredHeatmap.filter((t) => t.status === 'mastered').length;
+  const totalQuestions =
+    overview?.courses
+      .filter((c) => activeCourseNames.size === 0 || activeCourseNames.has(c.course))
+      .reduce((acc, c) => acc + c.total_questions, 0) || 270;
+
+  const isDefaultPsychThree =
+    courses.length === 3 &&
+    courses.some((c) => c.name === '认知心理学') &&
+    courses.some((c) => c.name === '发展心理学') &&
+    courses.some((c) => c.name === '心理测量');
 
   return (
-    <div className="space-y-10">
-      {/* ==================== Architectural Hero ==================== */}
-      <section className="pt-2 pb-4 text-center flex flex-col items-center">
-        <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border border-[var(--line)] bg-[var(--surface)] text-xs text-[var(--text-secondary)] shadow-[var(--shadow-1)] mb-5">
+    <div className="space-y-8">
+      {/* ==================== Commercial Ambient Studio Hero ==================== */}
+      <section className="studio-hero-wash px-5 sm:px-8 pt-7 pb-8 text-center flex flex-col items-center">
+        <div className="inline-flex flex-wrap items-center justify-center gap-2 px-3.5 py-1.5 rounded-full border border-[var(--line)] bg-[var(--surface)] text-xs text-[var(--text-secondary)] shadow-[var(--shadow-1)] mb-4">
           <span className="w-2 h-2 rounded-full dot-breathe" style={{ background: 'var(--dio-mint-deep)' }} />
-          <span>20 天 × 每天 1.5 小时 · 零基础期末闭卷冲刺 80–90 分</span>
+          <span className="font-semibold text-[var(--text)]">UniSprint Studio</span>
+          <span className="text-[var(--text-muted)]">·</span>
+          <span>{activeSemester === '全部学期' ? `共 ${courses.length} 门专业课在线` : `${activeSemester} · ${courses.length} 门专业课`}</span>
         </div>
 
         <h1
-          className="text-3xl sm:text-[42px] font-bold tracking-tight leading-[1.18] text-[var(--text)] max-w-2xl"
+          className="text-2xl sm:text-[38px] font-bold tracking-tight leading-[1.18] text-[var(--text)] max-w-2xl"
           style={{ fontFamily: 'var(--font-display)' }}
         >
-          三门心理学，找到最省力的拿分入口
+          {isDefaultPsychThree
+            ? '三门心理学，找到最省力的拿分入口'
+            : `${courses.length} 门专业课，找到最省力的拿分入口`}
         </h1>
 
-        <p className="mt-3.5 text-[15px] sm:text-[16px] text-[var(--text-secondary)] max-w-[38em] leading-relaxed">
-          不必从头啃厚教材。我们已把 2025–2026 高清课件、历年真题与学长高分笔记拆成
-          <strong className="text-[var(--text)] font-semibold"> 34 张 3 分钟微课卡</strong>、
-          <strong className="text-[var(--text)] font-semibold"> 11 个交互实验模拟器</strong> 与{' '}
-          <strong className="text-[var(--text)] font-semibold">232 个双语术语</strong>，每天只推进 3 个 30 分钟微块。
+        <p className="mt-3 text-sm sm:text-[15px] text-[var(--text-secondary)] max-w-[42em] leading-relaxed">
+          每门课自动配备{' '}
+          <strong className="text-[var(--text)] font-semibold">{lessons.length} 讲 3 分钟双语微课</strong>、
+          <strong className="text-[var(--text)] font-semibold">90 秒自动配音动画短视频 + {videosCount} 个全网精选短视频</strong>、
+          <strong className="text-[var(--text)] font-semibold">11 个交互实验模拟器</strong> 与{' '}
+          <strong className="text-[var(--text)] font-semibold">历年图文原卷遮罩背题</strong>——下学期任意新专业课一键复刻。
         </p>
 
-        {/* Quick Telemetry Facts */}
-        <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5 text-xs tabular-nums">
-          <span className="px-3 py-1 rounded-full bg-[var(--bg-alt)] border border-[var(--line)] text-[var(--text-secondary)]">
-            已练独立题 <strong className="text-[var(--text)]">{overview?.total_practiced_unique ?? 0}</strong> / 270
+        {/* Quick Telemetry Facts + New Course CTA */}
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-2 text-xs tabular-nums">
+          <span className="px-3 py-1.5 rounded-full bg-[var(--surface)] border border-[var(--line)] text-[var(--text-secondary)] shadow-[var(--shadow-1)]">
+            已练独立题 <strong className="text-[var(--text)]">{overview?.total_practiced_unique ?? 0}</strong> / {totalQuestions}
           </span>
-          <span className="px-3 py-1 rounded-full bg-[var(--bg-alt)] border border-[var(--line)] text-[var(--text-secondary)]">
+          <span className="px-3 py-1.5 rounded-full bg-[var(--surface)] border border-[var(--line)] text-[var(--text-secondary)] shadow-[var(--shadow-1)]">
             已掌握考点 <strong className="text-[var(--text)]">{masteredTopics}</strong> / {totalTopics}
           </span>
           <button
             type="button"
             onClick={onGoReview}
-            className="px-3 py-1 rounded-full border text-xs font-medium cursor-pointer transition hover:opacity-85"
+            className="px-3 py-1.5 rounded-full border text-xs font-medium cursor-pointer transition hover:opacity-85 shadow-[var(--shadow-1)]"
             style={
               (overview?.total_wrong_due ?? 0) > 0
                 ? {
@@ -261,58 +252,117 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           >
             待清错题 <strong>{overview?.total_wrong_due ?? 0}</strong> 道
           </button>
+          <button
+            type="button"
+            onClick={onGoStudio}
+            className="px-3.5 py-1.5 rounded-full border text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5 transition hover:brightness-105 shadow-[var(--shadow-1)]"
+            style={{
+              background: 'var(--dio-mint-deep)',
+              borderColor: 'var(--dio-mint-deep)',
+              color: 'var(--dio-white)',
+            }}
+          >
+            <FolderPlus className="w-3.5 h-3.5" />
+            新建下学期专业课
+          </button>
         </div>
 
-        {/* Architectural Branching Lines + 3 Course Cards */}
-        <div className="dh-arch mt-3">
-          <div className="dh-arch-lines" aria-hidden="true">
-            <i className="stem" />
-            <i className="node" />
-            <i className="trunk" />
-            <i className="drop d1" />
-            <i className="drop d2" />
-            <i className="drop d3" />
-          </div>
+        {/* Architectural Branching Lines (when 3 courses) + Dynamic Course Cards */}
+        <div className={courses.length === 3 ? 'dh-arch mt-3 w-full' : 'mt-7 w-full'}>
+          {courses.length === 3 && (
+            <div className="dh-arch-lines" aria-hidden="true">
+              <i className="stem" />
+              <i className="node" />
+              <i className="trunk" />
+              <i className="drop d1" />
+              <i className="drop d2" />
+              <i className="drop d3" />
+            </div>
+          )}
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-left relative z-10">
-            {COURSE_META.map((meta) => {
-              const stat = overview?.courses.find((c) => c.course === meta.course);
+          <div
+            className={`grid grid-cols-1 ${
+              courses.length === 1 ? 'md:grid-cols-1 max-w-xl mx-auto' : courses.length === 2 ? 'md:grid-cols-2' : 'md:grid-cols-3'
+            } gap-4 text-left relative z-10`}
+          >
+            {courses.map((c, idx) => {
+              const stat = overview?.courses.find((x) => x.course === c.name);
               const pct = stat ? Math.round((stat.practiced_questions / Math.max(1, stat.total_questions)) * 100) : 0;
+              const miniR = 17;
+              const miniC = 2 * Math.PI * miniR;
               return (
                 <button
-                  key={meta.course}
+                  key={c.id}
                   type="button"
-                  onClick={() => onGoLearn(meta.course, meta.firstTopic)}
-                  className={`dh-kcard ${meta.zoneClass} text-left cursor-pointer`}
+                  onClick={() => onGoLearn(c.name, c.first_topic || '')}
+                  className={`dh-kcard zone-${c.accent} text-left cursor-pointer`}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono text-[11px] font-semibold tracking-wider" style={{ color: 'var(--zone-deep)' }}>
-                      {meta.num}
-                    </span>
-                    <span
-                      className="text-[11px] font-medium px-2 py-0.5 rounded-full"
-                      style={{ background: 'var(--zone-tint)', color: 'var(--zone-deep)' }}
-                    >
-                      {meta.weight}
-                    </span>
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-mono text-[10px] font-bold tracking-wider" style={{ color: 'var(--zone-deep)' }}>
+                          {String(idx + 1).padStart(2, '0')} · {c.semester}
+                        </span>
+                      </div>
+                      <span
+                        className="inline-block text-[10px] font-medium px-2 py-0.5 rounded-full"
+                        style={{ background: 'var(--zone-tint)', color: 'var(--zone-deep)' }}
+                      >
+                        {c.weight_label}
+                      </span>
+                    </div>
+
+                    {/* Animated Radial Mastery Ring */}
+                    <div className="relative w-11 h-11 shrink-0 flex items-center justify-center" title={`已覆盖 ${pct}% 题库`}>
+                      <svg viewBox="0 0 42 42" className="w-full h-full -rotate-90">
+                        <circle cx="21" cy="21" r={miniR} fill="none" stroke="var(--line)" strokeWidth="3.5" />
+                        <circle
+                          cx="21"
+                          cy="21"
+                          r={miniR}
+                          fill="none"
+                          stroke="var(--zone-deep)"
+                          strokeWidth="3.5"
+                          strokeLinecap="round"
+                          strokeDasharray={miniC}
+                          strokeDashoffset={miniC * (1 - pct / 100)}
+                          style={{ transition: 'stroke-dashoffset 600ms var(--ease)' }}
+                        />
+                      </svg>
+                      <span className="absolute text-[10px] font-mono font-bold tabular-nums text-[var(--text)]">
+                        {pct}%
+                      </span>
+                    </div>
                   </div>
 
-                  <div className="text-[22px] font-bold mt-2 leading-tight text-[var(--text)]" style={{ fontFamily: 'var(--font-display)' }}>
-                    {meta.course}
+                  <div className="text-[21px] font-bold mt-2 leading-tight text-[var(--text)]" style={{ fontFamily: 'var(--font-display)' }}>
+                    {c.name}
                   </div>
                   <div className="text-xs font-semibold mt-0.5" style={{ color: 'var(--zone-deep)' }}>
-                    {meta.subtitle}
+                    {c.subtitle}
                   </div>
                   <p className="text-xs text-[var(--text-muted)] mt-2 leading-relaxed flex-1">
-                    {meta.benefit}
+                    {c.benefit}
                   </p>
 
+                  {/* Micro-stats row */}
+                  <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-muted)] font-mono tabular-nums">
+                    <span>{c.lesson_count} 讲微课</span>
+                    <span>·</span>
+                    <span className="inline-flex items-center gap-0.5">
+                      <Film className="w-3 h-3" style={{ color: 'var(--zone-deep)' }} />
+                      {c.lesson_count + c.video_count} 短视频
+                    </span>
+                    <span>·</span>
+                    <span>{c.question_count} 题</span>
+                  </div>
+
                   {/* Progress & Arrow Pill */}
-                  <div className="mt-4 pt-3 border-t border-[var(--line)] flex items-end justify-between gap-3">
+                  <div className="mt-3 pt-3 border-t border-[var(--line)] flex items-end justify-between gap-3">
                     <div className="flex-1">
                       <div className="flex justify-between text-[11px] tabular-nums text-[var(--text-muted)] mb-1.5">
                         <span>
-                          掌握 {stat?.mastered_topics ?? 0}/{stat?.total_topics ?? 0} 单元
+                          掌握 {stat?.mastered_topics ?? 0}/{stat?.total_topics ?? c.lesson_count} 单元
                         </span>
                         <span>首做 {stat?.first_accuracy ?? 0}%</span>
                       </div>
@@ -347,12 +397,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <span>应试核心 · 历年真题原卷直通车</span>
               </div>
               <h2 className="text-lg font-bold text-[var(--text)] mt-0.5" style={{ fontFamily: 'var(--font-display)' }}>
-                {pastExams.stats.archive_count} 套 2021–2026 历年原卷（含 {pastExams.stats.total_images ?? 29} 张原卷插图）+ {pastExams.stats.real_question_count} 道真题直刷
+                {pastExams.stats.archive_count} 套历年原卷（含 {pastExams.stats.total_images ?? 29} 张原卷插图）+ {pastExams.stats.real_question_count} 道真题直刷
               </h2>
             </div>
             <button
               type="button"
-              onClick={() => onGoPastExams('认知心理学', '', 'papers')}
+              onClick={() => onGoPastExams(courses[0]?.name || '认知心理学', '', 'papers')}
               className="dh-btn !min-h-[38px] !px-4 !text-xs"
               style={{ background: 'var(--dio-amber-deep)', color: 'var(--dio-white)' }}
             >
@@ -362,12 +412,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            {(['认知心理学', '发展心理学', '心理测量'] as CourseName[]).map((c) => {
+            {courses.map((courseObj) => {
+              const c = courseObj.name;
               const arcs = pastExams.archives.filter((a) => a.course === c);
               const qCount = pastExams.questions.filter((q) => q.course === c).length;
               return (
                 <div
-                  key={c}
+                  key={courseObj.id}
                   className="rounded-2xl bg-[var(--surface)] border border-[var(--line)] p-4 flex flex-col justify-between gap-3"
                 >
                   <div className="flex items-center justify-between text-xs">
@@ -375,22 +426,35 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     <span className="font-mono text-[11px] text-[var(--text-muted)]">{qCount} 道真题</span>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
-                    {arcs.map((a) => (
+                    {arcs.length > 0 ? (
+                      arcs.map((a) => (
+                        <button
+                          key={a.id}
+                          type="button"
+                          onClick={() => onGoPastExams(c, a.id, 'papers')}
+                          className="px-2.5 py-1 rounded-full text-[11px] font-medium border border-[var(--line-mid)] bg-[var(--bg-soft)] hover:border-[var(--dio-amber-deep)] text-[var(--text-secondary)] cursor-pointer flex items-center gap-1 transition-colors"
+                        >
+                          <FileText className="w-3 h-3" style={{ color: 'var(--dio-amber-deep)' }} />
+                          {a.year_label}
+                          {(a.image_count || 0) > 0 && (
+                            <span
+                              className="ml-0.5 px-1.5 py-0.2 rounded-full text-[10px] font-mono"
+                              style={{ background: 'var(--dio-amber-tint)', color: 'var(--dio-amber-deep)' }}
+                            >
+                              {a.image_count}图
+                            </span>
+                          )}
+                        </button>
+                      ))
+                    ) : (
                       <button
-                        key={a.id}
                         type="button"
-                        onClick={() => onGoPastExams(c, a.id, 'papers')}
-                        className="px-2.5 py-1 rounded-full text-[11px] font-medium border border-[var(--line-mid)] bg-[var(--bg-soft)] hover:border-[var(--dio-amber-deep)] text-[var(--text-secondary)] cursor-pointer flex items-center gap-1 transition-colors"
+                        onClick={onGoStudio}
+                        className="px-2.5 py-1 rounded-full text-[11px] font-medium border border-dashed border-[var(--line-mid)] text-[var(--text-muted)] hover:border-[var(--dio-amber-deep)] cursor-pointer"
                       >
-                        <FileText className="w-3 h-3" style={{ color: 'var(--dio-amber-deep)' }} />
-                        {a.year_label}
-                        {(a.image_count || 0) > 0 && (
-                          <span className="ml-0.5 px-1.5 py-0.2 rounded-full text-[10px] font-mono" style={{ background: 'var(--dio-amber-tint)', color: 'var(--dio-amber-deep)' }}>
-                            {a.image_count}图
-                          </span>
-                        )}
+                        + 去课程工坊录入原卷
                       </button>
-                    ))}
+                    )}
                   </div>
                 </div>
               );
@@ -499,7 +563,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
 
-        {/* Circular Focus Timer & Quick Actions */}
+        {/* Circular Focus Timer & Ambient Audio */}
         <div className="lg:col-span-4 rounded-[22px] border border-[var(--line)] bg-[var(--surface)] p-6 shadow-[var(--shadow-1)] flex flex-col items-center text-center">
           <div className="w-full flex items-center justify-between text-xs font-semibold text-[var(--text-secondary)] mb-4">
             <span className="inline-flex items-center gap-1.5">
@@ -675,23 +739,27 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div className="flex items-center justify-between">
             <div className="inline-flex items-center gap-1.5 text-xs font-semibold" style={{ color: 'var(--dio-mint-deep)' }}>
               <TrendingUp className="w-4 h-4" />
-              <span>三科闭卷实时估分仪 & 20 天冲刺打卡格</span>
+              <span>全科闭卷实时估分仪 & 20 天冲刺打卡格</span>
             </div>
             <span className="text-[11px] text-[var(--text-muted)] font-mono">目标 80–90 分</span>
           </div>
 
-          <div className="grid grid-cols-3 gap-2.5">
-            {(['认知心理学', '发展心理学', '心理测量'] as CourseName[]).map((c) => {
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+            {courses.map((courseObj) => {
+              const c = courseObj.name;
               const st = overview?.courses.find((x) => x.course === c);
               const cov = st ? st.practiced_questions / Math.max(1, st.total_questions) : 0;
               const acc = st ? st.first_accuracy / 100 : 0;
               const est = Math.min(96, Math.round(52 + cov * 26 + acc * 16));
               return (
-                <div key={c} className="p-3 rounded-2xl bg-[var(--bg-soft)] border border-[var(--line)] text-center">
+                <div
+                  key={courseObj.id}
+                  className={`zone-${courseObj.accent} p-3 rounded-2xl bg-[var(--bg-soft)] border border-[var(--line)] text-center`}
+                >
                   <div className="text-[11px] text-[var(--text-muted)] truncate">{c.replace('心理学', '')}</div>
-                  <div className="text-xl font-mono font-bold tabular-nums text-[var(--text)] mt-0.5">
+                  <div className="text-xl font-mono font-bold tabular-nums mt-0.5" style={{ color: 'var(--zone-deep)' }}>
                     {est}
-                    <span className="text-[11px] font-normal text-[var(--text-muted)]">分</span>
+                    <span className="text-[11px] font-normal text-[var(--text-muted)] ml-0.5">分</span>
                   </div>
                 </div>
               );
@@ -728,16 +796,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
       </section>
 
-      {/* ==================== 34-Topic Mastery Heatmap ==================== */}
+      {/* ==================== Dynamic Topic Mastery Heatmap ==================== */}
       <section className="rounded-[22px] border border-[var(--line)] bg-[var(--surface)] p-6 shadow-[var(--shadow-1)]">
         <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
           <div>
             <div className="inline-flex items-center gap-1.5 text-xs font-semibold" style={{ color: 'var(--dio-sky-deep)' }}>
               <Flame className="w-4 h-4" />
-              <span>34 个一级考点单元覆盖与隔天复测热力图</span>
+              <span>{totalTopics} 个一级考点单元覆盖与隔天复测热力图</span>
             </div>
             <h2 className="text-lg font-bold text-[var(--text)] mt-0.5" style={{ fontFamily: 'var(--font-display)' }}>
-              点击任意考点胶囊，直达 3 分钟双语微课与变式题
+              点击任意考点胶囊，直达 3 分钟双语微课与 90s 动画短视频
             </h2>
           </div>
 
@@ -758,11 +826,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
 
         <div className="space-y-5">
-          {(['认知心理学', '发展心理学', '心理测量'] as CourseName[]).map((course) => {
+          {courses.map((courseObj) => {
+            const course = courseObj.name;
             const items = overview?.topic_heatmap.filter((t) => t.course === course) || [];
-            const zc = course === '认知心理学' ? 'zone-cog' : course === '发展心理学' ? 'zone-dev' : 'zone-mea';
             return (
-              <div key={course} className={`${zc}`}>
+              <div key={courseObj.id} className={`zone-${courseObj.accent}`}>
                 <div className="flex items-center gap-2 mb-2.5">
                   <span className="w-2 h-2 rounded-full" style={{ background: 'var(--zone-deep)' }} />
                   <span className="text-xs font-bold text-[var(--text)]">{course}</span>

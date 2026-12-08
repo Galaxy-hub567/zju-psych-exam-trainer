@@ -2,15 +2,17 @@ import React, { useEffect, useState } from 'react';
 import { RotateCw } from 'lucide-react';
 import { api } from '../api';
 import { QuestionRunner } from '../components/QuestionRunner';
-import type { GlossaryTerm, Question } from '../types';
+import type { CourseItem, GlossaryTerm, Question } from '../types';
 
 interface ReviewViewProps {
+  courses?: CourseItem[];
   glossary: GlossaryTerm[];
   onRefresh: () => void;
   onOpenLesson: (course: string, topic: string) => void;
 }
 
-export const ReviewView: React.FC<ReviewViewProps> = ({ glossary, onRefresh, onOpenLesson }) => {
+export const ReviewView: React.FC<ReviewViewProps> = ({ courses = [], glossary, onRefresh, onOpenLesson }) => {
+  const courseList = ['全部', ...(courses.length > 0 ? courses.map((c) => c.name) : ['认知心理学', '发展心理学', '心理测量'])];
   const [courseFilter, setCourseFilter] = useState<string>('全部');
   const [queue, setQueue] = useState<{ question_id: string; course: string; topic: string; wrong_count: number; question: Question }[]>([]);
   const [curQuestion, setCurQuestion] = useState<Question | null>(null);
@@ -41,7 +43,7 @@ export const ReviewView: React.FC<ReviewViewProps> = ({ glossary, onRefresh, onO
           </p>
         </div>
         <div className="flex flex-wrap gap-1.5 text-xs">
-          {['全部', '认知心理学', '发展心理学', '心理测量'].map((c) => (
+          {courseList.map((c) => (
             <button
               key={c}
               type="button"

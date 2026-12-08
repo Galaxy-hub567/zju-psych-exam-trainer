@@ -7,10 +7,11 @@ import {
   Cloud,
   Database,
   FileCheck2,
-  GraduationCap,
+  FolderKanban,
   LayoutDashboard,
   RotateCcw,
   Search,
+  Sparkles,
   Type,
   X,
 } from 'lucide-react';
@@ -22,7 +23,9 @@ import { SyncModal } from './components/SyncModal';
 import { useToast } from './components/Toast';
 import type {
   CheatSheetsData,
+  CourseItem,
   CourseName,
+  CourseVideo,
   GlossaryTerm,
   MicroLesson,
   OverviewData,
@@ -33,6 +36,7 @@ import type {
 } from './types';
 import { AdminView } from './views/AdminView';
 import { CheatSheetView } from './views/CheatSheetView';
+import { CourseStudioView } from './views/CourseStudioView';
 import { DashboardView } from './views/DashboardView';
 import { ExamView } from './views/ExamView';
 import { GlossaryView } from './views/GlossaryView';
@@ -40,15 +44,32 @@ import { LearnView } from './views/LearnView';
 import { PastExamsView } from './views/PastExamsView';
 import { ReviewView } from './views/ReviewView';
 
-type TabKey = 'dashboard' | 'past-exams' | 'learn' | 'review' | 'exam' | 'glossary' | 'cheatsheet' | 'admin';
-
-const ZONE_CLASS: Record<CourseName, string> = {
-  认知心理学: 'zone-cog',
-  发展心理学: 'zone-dev',
-  心理测量: 'zone-mea',
-};
+type TabKey =
+  | 'dashboard'
+  | 'past-exams'
+  | 'learn'
+  | 'review'
+  | 'exam'
+  | 'glossary'
+  | 'cheatsheet'
+  | 'studio'
+  | 'admin';
 
 const BACKUP_KEY = 'psystudio.progress_backup';
+
+const StudioLogoMark: React.FC = () => (
+  <svg viewBox="0 0 36 36" className="w-8 h-8 shrink-0" aria-hidden="true">
+    <rect x="2" y="2" width="32" height="32" rx="10" fill="var(--zone-tint)" stroke="var(--zone-deep)" strokeWidth="1.6" />
+    <path
+      d="M11 12.5V20.5C11 23.8 13.8 26 18 26C22.2 26 25 23.8 25 20.5V12.5"
+      fill="none"
+      stroke="var(--zone-deep)"
+      strokeWidth="2.6"
+      strokeLinecap="round"
+    />
+    <circle cx="18" cy="13" r="2.6" fill="var(--dio-coral)" />
+  </svg>
+);
 
 export default function App() {
   const toast = useToast();
@@ -72,6 +93,10 @@ export default function App() {
   const [syncOpen, setSyncOpen] = useState(false);
   const [activeTermModal, setActiveTermModal] = useState<GlossaryTerm | null>(null);
   const [initialLoading, setInitialLoading] = useState(true);
+
+  const [courses, setCourses] = useState<CourseItem[]>([]);
+  const [videos, setVideos] = useState<CourseVideo[]>([]);
+  const [selectedSemester, setSelectedSemester] = useState<string>('全部学期');
 
   const [overview, setOverview] = useState<OverviewData | null>(null);
   const [lessons, setLessons] = useState<MicroLesson[]>([]);
@@ -135,7 +160,7 @@ export default function App() {
 
   const loadAll = useCallback(async () => {
     try {
-      const [ov, ls, gl, sl, pe, cs, srs, st] = await Promise.all([
+      const [ov, ls, gl, sl, pe, cs, srs, st, cr, vd] = await Promise.all([
         api.getOverview(),
         api.getMicroLessons(),
         api.getGlossary(),
@@ -144,6 +169,8 @@ export default function App() {
         api.getCheatsheets(),
         api.getSrsDue(),
         api.getStars(),
+        api.getCourses(),
+        api.getVideos(),
       ]);
 
       // Cold-start auto-recovery if Render ephemeral DB was reset while browser still holds backup
@@ -178,6 +205,8 @@ export default function App() {
                 setCheatsheets(cs);
                 setSrsDue(srs2);
                 setStars(st2);
+                setCourses(cr);
+                setVideos(vd);
                 setLoadError(null);
                 setInitialLoading(false);
                 toast('检测到云端冷启动，已自动从本机备份恢复你的学习进度', 'info');
@@ -196,6 +225,8 @@ export default function App() {
       setCheatsheets(cs);
       setSrsDue(srs);
       setStars(st);
+      setCourses(cr);
+      setVideos(vd);
       setLoadError(null);
       setInitialLoading(false);
       if (!selectedTopic && ls.length > 0) {
@@ -213,16 +244,24 @@ export default function App() {
 
   const refreshDynamicState = useCallback(async () => {
     try {
-      const [ov, gl, srs, st] = await Promise.all([
+      const [ov, gl, srs, st, cr, vd, ls, pe] = await Promise.all([
         api.getOverview(),
         api.getGlossary(),
         api.getSrsDue(),
         api.getStars(),
+        api.getCourses(),
+        api.getVideos(),
+        api.getMicroLessons(),
+        api.getPastExams(),
       ]);
       setOverview(ov);
       setGlossary(gl);
       setSrsDue(srs);
       setStars(st);
+      setCourses(cr);
+      setVideos(vd);
+      setLessons(ls);
+      setPastExams(pe);
       mirrorProgressToLocal();
     } catch {
       // ignore transient error
@@ -246,6 +285,17 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
+  const semesters = useMemo(() => {
+    const s = Array.from(new Set(courses.map((c) => c.semester).filter(Boolean)));
+    return ['全部学期', ...s];
+  }, [courses]);
+
+  const visibleCourses = useMemo(() => {
+    if (selectedSemester === '全部学期') return courses;
+    const filtered = courses.filter((c) => c.semester === selectedSemester);
+    return filtered.length > 0 ? filtered : courses;
+  }, [courses, selectedSemester]);
+
   const openLesson = (course: string, topic: string) => {
     setSelectedCourse(course as CourseName);
     setSelectedTopic(topic);
@@ -261,26 +311,58 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const navItems: { key: TabKey; label: string; icon: React.ReactNode; badge?: number }[] = [
-    { key: 'dashboard', label: '今日任务', icon: <LayoutDashboard className="w-4 h-4" /> },
+  const navGroups: {
+    label: string;
+    items: { key: TabKey; label: string; icon: React.ReactNode; badge?: number | string; alert?: boolean }[];
+  }[] = [
     {
-      key: 'past-exams',
-      label: '历年真题',
-      icon: <Award className="w-4 h-4" />,
-      badge: pastExams?.stats.archive_count,
+      label: '冲刺主线',
+      items: [
+        { key: 'dashboard', label: '今日任务', icon: <LayoutDashboard className="w-4 h-4" /> },
+        {
+          key: 'past-exams',
+          label: '历年真题',
+          icon: <Award className="w-4 h-4" />,
+          badge: pastExams?.stats.archive_count,
+        },
+        {
+          key: 'learn',
+          label: '微课与短视频',
+          icon: <BookOpen className="w-4 h-4" />,
+          badge: lessons.length || undefined,
+        },
+        {
+          key: 'review',
+          label: '错题回炉',
+          icon: <RotateCcw className="w-4 h-4" />,
+          badge: overview?.total_wrong_due || 0,
+          alert: Boolean(overview?.total_wrong_due),
+        },
+        { key: 'exam', label: '仿真模考', icon: <FileCheck2 className="w-4 h-4" /> },
+      ],
     },
-    { key: 'learn', label: '微课闯关', icon: <BookOpen className="w-4 h-4" /> },
     {
-      key: 'review',
-      label: '错题回炉',
-      icon: <RotateCcw className="w-4 h-4" />,
-      badge: overview?.total_wrong_due || 0,
+      label: '考前速查',
+      items: [
+        { key: 'glossary', label: '双语术语', icon: <BookOpenCheck className="w-4 h-4" /> },
+        { key: 'cheatsheet', label: '考前小抄', icon: <BookMarked className="w-4 h-4" /> },
+      ],
     },
-    { key: 'exam', label: '仿真模考', icon: <FileCheck2 className="w-4 h-4" /> },
-    { key: 'glossary', label: '双语术语', icon: <BookOpenCheck className="w-4 h-4" /> },
-    { key: 'cheatsheet', label: '考前小抄', icon: <BookMarked className="w-4 h-4" /> },
-    { key: 'admin', label: '题库', icon: <Database className="w-4 h-4" /> },
+    {
+      label: '跨学期复刻',
+      items: [
+        {
+          key: 'studio',
+          label: '课程工坊',
+          icon: <FolderKanban className="w-4 h-4" />,
+          badge: 'NEW',
+        },
+        { key: 'admin', label: '题库管理', icon: <Database className="w-4 h-4" /> },
+      ],
+    },
   ];
+
+  const flatNavItems = navGroups.flatMap((g) => g.items);
 
   const currentLessonObj = useMemo(
     () => lessons.find((l) => l.course === selectedCourse && l.topic === selectedTopic) || null,
@@ -297,88 +379,145 @@ export default function App() {
     return parts.join('\n');
   }, [tab, selectedCourse, selectedTopic, currentLessonObj]);
 
-  const zoneClass = ZONE_CLASS[selectedCourse] || 'zone-cog';
+  const activeCourseObj = courses.find((c) => c.name === selectedCourse);
+  const zoneClass = `zone-${activeCourseObj?.accent || (selectedCourse === '认知心理学' ? 'mint' : selectedCourse === '发展心理学' ? 'coral' : 'sky')}`;
 
   return (
-    <div className={`min-h-screen flex flex-col bg-[var(--bg)] text-[var(--text)] ${zoneClass}`}>
-      {/* Frosted Sticky Header */}
-      <header className="ds-head print:hidden" data-state={scrolled ? 'scrolled' : 'top'}>
-        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 h-[72px] flex items-center justify-between gap-2">
+    <div className={`min-h-screen flex flex-col lg:flex-row bg-[var(--bg)] text-[var(--text)] ${zoneClass}`}>
+      {/* ==================== Commercial Desktop Left Studio Rail ==================== */}
+      <aside className="hidden lg:flex lg:flex-col lg:w-[244px] xl:w-[256px] shrink-0 h-screen sticky top-0 studio-rail p-4 justify-between print:hidden">
+        <div className="space-y-4 overflow-y-auto pr-0.5">
+          {/* Brand Header */}
           <button
             type="button"
             onClick={() => setTab('dashboard')}
-            className="flex items-center gap-2 shrink-0 text-left cursor-pointer group"
+            className="w-full flex items-center gap-2.5 text-left px-2 py-1.5 rounded-2xl hover:bg-[var(--bg-alt)] transition-colors cursor-pointer group"
           >
-            <div
-              className="w-9 h-9 rounded-full flex items-center justify-center transition-transform group-hover:scale-105"
-              style={{ background: 'var(--zone-tint)', color: 'var(--zone-deep)', border: '1px solid var(--line)' }}
-            >
-              <GraduationCap className="w-5 h-5" />
-            </div>
-            <div className="hidden sm:block">
-              <div className="text-sm font-bold tracking-tight leading-none" style={{ fontFamily: 'var(--font-display)' }}>
-                PsyStudio
+            <StudioLogoMark />
+            <div className="min-w-0">
+              <div className="text-[15px] font-bold tracking-tight leading-tight flex items-center gap-1.5" style={{ fontFamily: 'var(--font-display)' }}>
+                <span>UniSprint</span>
+                <span
+                  className="text-[9px] px-1.5 py-0.5 rounded-full font-mono font-bold uppercase tracking-wider"
+                  style={{ background: 'var(--zone-tint)', color: 'var(--zone-deep)' }}
+                >
+                  Studio
+                </span>
               </div>
-              <div className="text-[10px] text-[var(--text-muted)] mt-0.5 tabular-nums">
-                浙大心理学 20 天冲刺
+              <div className="text-[11px] text-[var(--text-muted)] truncate mt-0.5">
+                大学专业课全能速通台
               </div>
             </div>
           </button>
 
-          <nav className="hidden xl:flex items-center gap-0.5">
-            {navItems.map((item) => {
-              const active = tab === item.key;
-              return (
-                <button
-                  key={item.key}
-                  type="button"
-                  onClick={() => {
-                    setTab(item.key);
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  }}
-                  className="min-h-[38px] px-3 rounded-full text-[13px] font-medium flex items-center gap-1.5 transition-all cursor-pointer"
-                  style={
-                    active
-                      ? { background: 'var(--zone-tint)', color: 'var(--zone-deep)', fontWeight: 600 }
-                      : { color: 'var(--text-secondary)' }
-                  }
-                >
-                  {item.icon}
-                  {item.label}
-                  {item.badge !== undefined && item.badge > 0 && (
-                    <span
-                      className="ml-0.5 px-1.5 py-0.2 rounded-full text-[10px] font-mono tabular-nums"
-                      style={{ background: 'var(--dio-coral-deep)', color: 'var(--dio-white)' }}
-                    >
-                      {item.badge}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </nav>
-
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setPaletteOpen(true)}
-              className="h-9 px-2.5 rounded-full border border-[var(--line-mid)] bg-[var(--surface)] text-xs text-[var(--text-secondary)] hover:border-[var(--line-strong)] flex items-center gap-1.5 cursor-pointer transition-colors"
-              title="全局搜索 (Ctrl+K)"
+          {/* Semester Filter Pill */}
+          <div className="px-1">
+            <label className="block text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-1 px-1">
+              学期空间
+            </label>
+            <select
+              aria-label="切换学期空间"
+              value={selectedSemester}
+              onChange={(e) => {
+                setSelectedSemester(e.target.value);
+                const nextList =
+                  e.target.value === '全部学期' ? courses : courses.filter((c) => c.semester === e.target.value);
+                if (nextList.length > 0 && !nextList.some((c) => c.name === selectedCourse)) {
+                  setSelectedCourse(nextList[0].name);
+                  setSelectedTopic(nextList[0].first_topic || '');
+                }
+              }}
+              className="w-full px-3 py-2 rounded-xl border border-[var(--line-mid)] bg-[var(--surface)] text-xs font-medium text-[var(--text)] shadow-[var(--shadow-1)] focus:outline-none focus:border-[var(--zone-deep)] cursor-pointer"
             >
-              <Search className="w-3.5 h-3.5" />
-              <kbd className="hidden md:inline px-1.5 py-0.5 text-[10px] rounded bg-[var(--bg-alt)] font-mono text-[var(--text-muted)]">
-                Ctrl+K
-              </kbd>
-            </button>
+              {semesters.map((sem) => (
+                <option key={sem} value={sem}>
+                  {sem === '全部学期' ? `全部学期（${courses.length} 课）` : sem}
+                </option>
+              ))}
+            </select>
+          </div>
 
+          {/* Grouped Navigation */}
+          <nav className="space-y-4">
+            {navGroups.map((group) => (
+              <div key={group.label} className="space-y-1">
+                <div className="px-2.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                  {group.label}
+                </div>
+                {group.items.map((item) => {
+                  const active = tab === item.key;
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      onClick={() => {
+                        setTab(item.key);
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                      }}
+                      className="w-full min-h-[38px] px-3 rounded-xl text-[13px] font-medium flex items-center justify-between gap-2 transition-all cursor-pointer"
+                      style={
+                        active
+                          ? {
+                              background: 'var(--zone-tint)',
+                              color: 'var(--zone-deep)',
+                              fontWeight: 700,
+                              boxShadow: 'inset 0 0 0 1px color-mix(in srgb, var(--zone-deep) 24%, transparent)',
+                            }
+                          : { color: 'var(--text-secondary)' }
+                      }
+                    >
+                      <span className="flex items-center gap-2.5 truncate">
+                        {item.icon}
+                        <span className="truncate">{item.label}</span>
+                      </span>
+                      {item.badge !== undefined && item.badge !== 0 && (
+                        <span
+                          className="px-1.5 py-0.5 rounded-full text-[10px] font-mono tabular-nums font-bold shrink-0"
+                          style={
+                            item.alert
+                              ? { background: 'var(--dio-coral-deep)', color: 'var(--dio-white)' }
+                              : item.badge === 'NEW'
+                              ? { background: 'var(--dio-amber-tint)', color: 'var(--dio-amber-deep)' }
+                              : { background: 'var(--surface)', color: 'var(--text-muted)', border: '1px solid var(--line)' }
+                          }
+                        >
+                          {item.badge}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
+          </nav>
+        </div>
+
+        {/* Bottom Studio Utility Dock */}
+        <div className="pt-3 border-t border-[var(--line)] space-y-2">
+          <button
+            type="button"
+            onClick={() => setPaletteOpen(true)}
+            className="w-full h-9 px-3 rounded-xl border border-[var(--line-mid)] bg-[var(--surface)] text-xs text-[var(--text-secondary)] hover:border-[var(--line-strong)] flex items-center justify-between cursor-pointer transition-colors"
+            title="全局搜索 (Ctrl+K)"
+          >
+            <span className="flex items-center gap-1.5">
+              <Search className="w-3.5 h-3.5" />
+              <span>搜索考点 / 术语</span>
+            </span>
+            <kbd className="px-1.5 py-0.5 text-[10px] rounded bg-[var(--bg-alt)] font-mono text-[var(--text-muted)]">
+              Ctrl+K
+            </kbd>
+          </button>
+
+          <div className="grid grid-cols-3 gap-1.5">
             <button
               type="button"
               onClick={() => setSyncOpen(true)}
-              className="h-9 px-2.5 rounded-full border border-[var(--line-mid)] bg-[var(--surface)] text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--line-strong)] flex items-center gap-1 cursor-pointer transition-colors"
-              title="学习进度防丢保护与跨设备同步码"
+              className="h-8 rounded-xl border border-[var(--line-mid)] bg-[var(--surface)] text-[11px] font-medium text-[var(--text-secondary)] hover:border-[var(--line-strong)] flex items-center justify-center gap-1 cursor-pointer"
+              title="跨设备同步码与进度防丢备份"
             >
               <Cloud className="w-3.5 h-3.5" style={{ color: 'var(--dio-mint-deep)' }} />
-              <span className="hidden md:inline">同步</span>
+              <span>同步</span>
             </button>
 
             <button
@@ -389,7 +528,7 @@ export default function App() {
               }}
               aria-pressed={largeText}
               title="切换大字号"
-              className="h-9 px-2.5 rounded-full border text-xs font-medium flex items-center gap-1 cursor-pointer transition-colors"
+              className="h-8 rounded-xl border text-[11px] font-medium flex items-center justify-center gap-1 cursor-pointer"
               style={
                 largeText
                   ? { background: 'var(--zone-tint)', borderColor: 'var(--zone-deep)', color: 'var(--zone-deep)' }
@@ -397,6 +536,7 @@ export default function App() {
               }
             >
               <Type className="w-3.5 h-3.5" />
+              <span>字号</span>
             </button>
 
             <button
@@ -404,17 +544,62 @@ export default function App() {
               onClick={() => setDim((d) => !d)}
               aria-pressed={dim}
               title={dim ? '恢复亮色纸面' : '调暗底色（护眼）'}
-              className="h-9 px-2.5 rounded-full border border-[var(--line-mid)] bg-[var(--surface)] text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--line-strong)] flex items-center gap-1 cursor-pointer transition-colors"
+              className="h-8 rounded-xl border border-[var(--line-mid)] bg-[var(--surface)] text-[11px] font-medium text-[var(--text-secondary)] hover:border-[var(--line-strong)] flex items-center justify-center gap-1 cursor-pointer"
             >
               <span aria-hidden="true">{dim ? '☀' : '☽'}</span>
-              <span className="hidden sm:inline">{dim ? '亮色' : '护眼'}</span>
+              <span>{dim ? '亮色' : '护眼'}</span>
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      {/* ==================== Mobile / Tablet Sticky Header ==================== */}
+      <header className="lg:hidden ds-head print:hidden" data-state={scrolled ? 'scrolled' : 'top'}>
+        <div className="px-4 h-[60px] flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => setTab('dashboard')}
+            className="flex items-center gap-2 shrink-0 text-left cursor-pointer"
+          >
+            <StudioLogoMark />
+            <div>
+              <div className="text-sm font-bold leading-none" style={{ fontFamily: 'var(--font-display)' }}>
+                UniSprint Studio
+              </div>
+              <div className="text-[10px] text-[var(--text-muted)] mt-0.5">专业课速通工作台</div>
+            </div>
+          </button>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setPaletteOpen(true)}
+              className="h-8 px-2.5 rounded-full border border-[var(--line-mid)] bg-[var(--surface)] text-xs text-[var(--text-secondary)] flex items-center gap-1 cursor-pointer"
+              title="全局搜索"
+            >
+              <Search className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setSyncOpen(true)}
+              className="h-8 px-2.5 rounded-full border border-[var(--line-mid)] bg-[var(--surface)] text-xs text-[var(--text-secondary)] flex items-center gap-1 cursor-pointer"
+              title="云同步"
+            >
+              <Cloud className="w-3.5 h-3.5" style={{ color: 'var(--dio-mint-deep)' }} />
+            </button>
+            <button
+              type="button"
+              onClick={() => setDim((d) => !d)}
+              className="h-8 px-2.5 rounded-full border border-[var(--line-mid)] bg-[var(--surface)] text-xs text-[var(--text-secondary)] cursor-pointer"
+              title="切换护眼模式"
+            >
+              {dim ? '☀' : '☽'}
             </button>
           </div>
         </div>
 
-        {/* Mobile / Tablet Nav */}
-        <div className="xl:hidden flex items-center gap-1.5 px-4 pb-2.5 overflow-x-auto">
-          {navItems.map((item) => {
+        <div className="flex items-center gap-1.5 px-4 pb-2.5 overflow-x-auto">
+          {flatNavItems.map((item) => {
             const active = tab === item.key;
             return (
               <button
@@ -436,117 +621,163 @@ export default function App() {
         </div>
       </header>
 
-      {/* Main Content */}
-      <main className="flex-1 w-full max-w-[1160px] mx-auto px-5 sm:px-8 py-6 sm:py-8">
-        {initialLoading && !overview && (
-          <div className="rounded-[22px] border border-[var(--line)] bg-[var(--surface)] p-10 text-center space-y-3 animate-pulse">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[var(--dio-mint-tint)] text-xs font-semibold" style={{ color: 'var(--dio-mint-deep)' }}>
-              <span className="w-2 h-2 rounded-full dot-breathe" style={{ background: 'var(--dio-mint-deep)' }} />
-              云端题库与进度加载中（Render 休眠首次唤醒约需 15 秒）...
+      {/* ==================== Right Workspace Column ==================== */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        <main className="flex-1 w-full max-w-[1160px] mx-auto px-4 sm:px-7 py-6 sm:py-8">
+          {initialLoading && !overview && (
+            <div className="rounded-[22px] border border-[var(--line)] bg-[var(--surface)] p-10 text-center space-y-3 animate-pulse">
+              <div
+                className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[var(--dio-mint-tint)] text-xs font-semibold"
+                style={{ color: 'var(--dio-mint-deep)' }}
+              >
+                <span className="w-2 h-2 rounded-full dot-breathe" style={{ background: 'var(--dio-mint-deep)' }} />
+                云端题库与课程工作台加载中（Render 休眠首次唤醒约需 15 秒）...
+              </div>
+              <div className="h-6 max-w-md mx-auto rounded-full bg-[var(--bg-alt)]" />
+              <div className="h-4 max-w-lg mx-auto rounded-full bg-[var(--bg-alt)]" />
             </div>
-            <div className="h-6 max-w-md mx-auto rounded-full bg-[var(--bg-alt)]" />
-            <div className="h-4 max-w-lg mx-auto rounded-full bg-[var(--bg-alt)]" />
-          </div>
-        )}
+          )}
 
-        {loadError && (
-          <div
-            className="mb-5 p-4 rounded-2xl border text-sm flex items-center justify-between gap-3"
-            style={{ background: 'var(--dio-coral-tint)', borderColor: 'var(--dio-coral-deep)', color: 'var(--dio-coral-deep)' }}
-          >
-            <span>{loadError}</span>
-            <button
-              type="button"
-              onClick={() => loadAll()}
-              className="px-3 py-1 rounded-full bg-[var(--surface)] text-xs font-semibold cursor-pointer"
+          {loadError && (
+            <div
+              className="mb-5 p-4 rounded-2xl border text-sm flex items-center justify-between gap-3"
+              style={{ background: 'var(--dio-coral-tint)', borderColor: 'var(--dio-coral-deep)', color: 'var(--dio-coral-deep)' }}
             >
-              重试连接
-            </button>
+              <span>{loadError}</span>
+              <button
+                type="button"
+                onClick={() => loadAll()}
+                className="px-3 py-1 rounded-full bg-[var(--surface)] text-xs font-semibold cursor-pointer"
+              >
+                重试连接
+              </button>
+            </div>
+          )}
+
+          <div key={tab} className="animate-rise">
+            {tab === 'dashboard' && overview && (
+              <DashboardView
+                courses={visibleCourses}
+                overview={overview}
+                lessons={lessons}
+                pastExams={pastExams}
+                srsDue={srsDue}
+                starsCount={stars.length}
+                videosCount={videos.length}
+                activeSemester={selectedSemester}
+                onGoLearn={openLesson}
+                onGoPastExams={openPastExams}
+                onGoCheatSheet={() => setTab('cheatsheet')}
+                onGoReview={() => setTab('review')}
+                onGoExam={(c) => {
+                  setSelectedCourse(c);
+                  setTab('exam');
+                }}
+                onGoGlossary={() => setTab('glossary')}
+                onGoStudio={() => setTab('studio')}
+                onRefresh={refreshDynamicState}
+              />
+            )}
+
+            {tab === 'past-exams' && (
+              <PastExamsView
+                courses={visibleCourses}
+                data={pastExams}
+                glossary={glossary}
+                stars={stars}
+                initialCourse={selectedCourse}
+                initialArchiveId={pastArchiveId}
+                initialTab={pastTab}
+                onGoExam={(c) => {
+                  setSelectedCourse(c);
+                  setTab('exam');
+                }}
+                onGoLearn={openLesson}
+                onRefresh={refreshDynamicState}
+              />
+            )}
+
+            {tab === 'learn' && (
+              <LearnView
+                courses={visibleCourses}
+                lessons={lessons}
+                glossary={glossary}
+                slides={slides}
+                videos={videos}
+                overview={overview}
+                pastExams={pastExams}
+                selectedCourse={selectedCourse}
+                selectedTopic={selectedTopic}
+                onSelect={(c, t) => {
+                  setSelectedCourse(c);
+                  setSelectedTopic(t);
+                }}
+                onGoPastExams={(c, t) => openPastExams(c, '', t || 'drill')}
+                onRefresh={refreshDynamicState}
+              />
+            )}
+
+            {tab === 'review' && (
+              <ReviewView
+                courses={visibleCourses}
+                glossary={glossary}
+                onRefresh={refreshDynamicState}
+                onOpenLesson={openLesson}
+              />
+            )}
+
+            {tab === 'exam' && (
+              <ExamView
+                courses={visibleCourses}
+                initialCourse={selectedCourse}
+                glossary={glossary}
+                onRefresh={refreshDynamicState}
+                onOpenLesson={openLesson}
+              />
+            )}
+
+            {tab === 'glossary' && (
+              <GlossaryView courses={visibleCourses} glossary={glossary} onRefresh={refreshDynamicState} />
+            )}
+
+            {tab === 'cheatsheet' && (
+              <CheatSheetView
+                courses={visibleCourses}
+                data={cheatsheets}
+                stars={stars}
+                glossary={glossary}
+                onRefreshStars={refreshDynamicState}
+              />
+            )}
+
+            {tab === 'studio' && (
+              <CourseStudioView
+                courses={courses}
+                lessons={lessons}
+                slides={slides}
+                videos={videos}
+                onRefreshAll={refreshDynamicState}
+                onOpenCourse={openLesson}
+              />
+            )}
+
+            {tab === 'admin' && <AdminView onRefresh={loadAll} />}
           </div>
-        )}
+        </main>
 
-        <div key={tab} className="animate-rise">
-          {tab === 'dashboard' && overview && (
-            <DashboardView
-              overview={overview}
-              lessons={lessons}
-              pastExams={pastExams}
-              srsDue={srsDue}
-              starsCount={stars.length}
-              onGoLearn={openLesson}
-              onGoPastExams={openPastExams}
-              onGoCheatSheet={() => setTab('cheatsheet')}
-              onGoReview={() => setTab('review')}
-              onGoExam={() => setTab('exam')}
-              onGoGlossary={() => setTab('glossary')}
-              onRefresh={refreshDynamicState}
-            />
-          )}
-
-          {tab === 'past-exams' && (
-            <PastExamsView
-              data={pastExams}
-              glossary={glossary}
-              stars={stars}
-              initialCourse={selectedCourse}
-              initialArchiveId={pastArchiveId}
-              initialTab={pastTab}
-              onGoExam={(c) => {
-                setSelectedCourse(c);
-                setTab('exam');
-              }}
-              onGoLearn={openLesson}
-              onRefresh={refreshDynamicState}
-            />
-          )}
-
-          {tab === 'learn' && (
-            <LearnView
-              lessons={lessons}
-              glossary={glossary}
-              slides={slides}
-              overview={overview}
-              pastExams={pastExams}
-              selectedCourse={selectedCourse}
-              selectedTopic={selectedTopic}
-              onSelect={(c, t) => {
-                setSelectedCourse(c);
-                setSelectedTopic(t);
-              }}
-              onGoPastExams={(c, t) => openPastExams(c, '', t || 'drill')}
-              onRefresh={refreshDynamicState}
-            />
-          )}
-
-          {tab === 'review' && (
-            <ReviewView glossary={glossary} onRefresh={refreshDynamicState} onOpenLesson={openLesson} />
-          )}
-
-          {tab === 'exam' && (
-            <ExamView glossary={glossary} onRefresh={refreshDynamicState} onOpenLesson={openLesson} />
-          )}
-
-          {tab === 'glossary' && <GlossaryView glossary={glossary} onRefresh={refreshDynamicState} />}
-
-          {tab === 'cheatsheet' && (
-            <CheatSheetView data={cheatsheets} stars={stars} glossary={glossary} onRefreshStars={refreshDynamicState} />
-          )}
-
-          {tab === 'admin' && <AdminView onRefresh={loadAll} />}
-        </div>
-      </main>
-
-      {/* Warm Editorial Footer */}
-      <footer className="border-t border-[var(--line)] bg-[var(--bg-soft)] py-5 mt-8 print:hidden">
-        <div className="max-w-[1160px] mx-auto px-5 sm:px-8 flex flex-wrap items-center justify-between gap-3 text-xs text-[var(--text-muted)]">
-          <div>
-            PsyStudio · 浙大心理学冲刺工作台（7 套历年图文原卷 · 270 审定题 · 34 讲微课 · 232 术语 · Gemini 助教）
+        {/* Warm Editorial Footer */}
+        <footer className="border-t border-[var(--line)] bg-[var(--bg-soft)] py-4 mt-8 print:hidden">
+          <div className="max-w-[1160px] mx-auto px-4 sm:px-7 flex flex-wrap items-center justify-between gap-3 text-xs text-[var(--text-muted)]">
+            <div className="inline-flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5" style={{ color: 'var(--zone-deep)' }} />
+              <span>
+                UniSprint Studio · {courses.length} 门专业课 · {lessons.length} 讲微课（每讲含 90s 动画短视频）· {videos.length} 精选短视频 · {glossary.length} 术语 · Gemini 助教
+              </span>
+            </div>
+            <div>快捷键：Ctrl+K 搜索 · Alt+A 问助教 · Space 翻闪卡</div>
           </div>
-          <div className="flex items-center gap-3">
-            <span>快捷键：Ctrl+K 全局搜索 · Alt+A 问 Gemini 助教 · Space 翻闪卡</span>
-          </div>
-        </div>
-      </footer>
+        </footer>
+      </div>
 
       <CommandPalette
         open={paletteOpen}

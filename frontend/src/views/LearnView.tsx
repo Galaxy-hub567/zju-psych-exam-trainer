@@ -13,13 +13,16 @@ import {
 import { api } from '../api';
 import { MathText } from '../components/MathText';
 import { QuestionRunner } from '../components/QuestionRunner';
+import { VideoLibraryPanel } from '../components/VideoLibraryPanel';
 import { VisualizerHost } from '../components/visualizers/VisualizerHost';
-import type { CourseName, GlossaryTerm, MicroLesson, OverviewData, PastExamsPayload, Question, SlideItem } from '../types';
+import type { CourseItem, CourseName, CourseVideo, GlossaryTerm, MicroLesson, OverviewData, PastExamsPayload, Question, SlideItem } from '../types';
 
 interface LearnViewProps {
+  courses: CourseItem[];
   lessons: MicroLesson[];
   glossary: GlossaryTerm[];
   slides: SlideItem[];
+  videos: CourseVideo[];
   overview: OverviewData | null;
   pastExams?: PastExamsPayload | null;
   selectedCourse: CourseName;
@@ -32,9 +35,11 @@ interface LearnViewProps {
 type LessonSection = 'core' | 'visuals' | 'template' | 'practice';
 
 export const LearnView: React.FC<LearnViewProps> = ({
+  courses,
   lessons,
   glossary,
   slides,
+  videos,
   overview,
   pastExams,
   selectedCourse,
@@ -84,32 +89,35 @@ export const LearnView: React.FC<LearnViewProps> = ({
     setCurQuestion(res.question);
   };
 
-  const zoneClass =
-    selectedCourse === '认知心理学' ? 'zone-cog' : selectedCourse === '发展心理学' ? 'zone-dev' : 'zone-mea';
+  const curCourseMeta = courses.find((c) => c.name === selectedCourse);
+  const zoneClass = `zone-${curCourseMeta?.accent || (selectedCourse === '认知心理学' ? 'mint' : selectedCourse === '发展心理学' ? 'coral' : 'sky')}`;
+  const topicVideosCount = curLesson
+    ? videos.filter((v) => v.course === curLesson.course && v.topic === curLesson.topic).length
+    : 0;
 
   return (
     <div className={`grid grid-cols-1 lg:grid-cols-12 gap-6 items-start ${zoneClass}`}>
       {/* Left Chapter Rail */}
-      <aside className="lg:col-span-4 xl:col-span-3 space-y-3 lg:sticky lg:top-[88px]">
-        <div className="rounded-full border border-[var(--line)] bg-[var(--surface)] p-1.5 flex gap-1 shadow-[var(--shadow-1)]">
-          {(['认知心理学', '发展心理学', '心理测量'] as CourseName[]).map((c) => {
-            const active = selectedCourse === c;
+      <aside className="lg:col-span-4 xl:col-span-3 space-y-3 lg:sticky lg:top-[28px]">
+        <div className="rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-1.5 flex flex-wrap gap-1 shadow-[var(--shadow-1)]">
+          {courses.map((c) => {
+            const active = selectedCourse === c.name;
             return (
               <button
-                key={c}
+                key={c.id}
                 type="button"
                 onClick={() => {
-                  const first = lessons.find((l) => l.course === c);
-                  onSelect(c, first?.topic || '');
+                  const first = lessons.find((l) => l.course === c.name);
+                  onSelect(c.name, first?.topic || '');
                 }}
-                className="flex-1 py-2 px-2 rounded-full text-xs font-semibold cursor-pointer transition-all"
+                className="flex-1 min-w-[74px] py-1.5 px-2 rounded-xl text-xs font-semibold cursor-pointer transition-all truncate"
                 style={
                   active
                     ? { background: 'var(--zone-deep)', color: 'var(--dio-white)' }
                     : { color: 'var(--text-secondary)' }
                 }
               >
-                {c.replace('心理学', '')}
+                {c.name.replace('心理学', '')}
               </button>
             );
           })}
@@ -193,7 +201,7 @@ export const LearnView: React.FC<LearnViewProps> = ({
                   { key: 'core' as const, label: '① 核心机制与防混', icon: <BookOpen className="w-3.5 h-3.5" /> },
                   {
                     key: 'visuals' as const,
-                    label: `② 交互模拟与高清课件 (${topicSlides.length})`,
+                    label: `② 短视频 · 交互模拟 · 课件 (1动画+${topicVideosCount}精选 / ${topicSlides.length}图)`,
                     icon: <ImageIcon className="w-3.5 h-3.5" />,
                   },
                   { key: 'template' as const, label: '③ 考场骨架与例题', icon: <Target className="w-3.5 h-3.5" /> },
@@ -324,9 +332,18 @@ export const LearnView: React.FC<LearnViewProps> = ({
               </div>
             )}
 
-            {/* Section 2: Interactive Visualizers + HD Slide Deck */}
+            {/* Section 2: Interactive Visualizers + Video Classroom + HD Slide Deck */}
             {section === 'visuals' && (
               <div className="space-y-5 animate-rise">
+                <VideoLibraryPanel
+                  course={curLesson.course}
+                  topic={curLesson.topic}
+                  videos={videos}
+                  lesson={curLesson}
+                  slides={topicSlides}
+                  onRefreshVideos={onRefresh}
+                />
+
                 {curLesson.interactive_widget_id && (
                   <div className="rounded-[22px] border border-[var(--line)] bg-[var(--surface)] p-5 shadow-[var(--shadow-1)]">
                     <VisualizerHost widgetId={curLesson.interactive_widget_id} />

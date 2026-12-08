@@ -1,4 +1,36 @@
-export type CourseName = '认知心理学' | '发展心理学' | '心理测量';
+export type CourseName = string;
+
+export type AccentKind = 'mint' | 'coral' | 'sky' | 'amber' | 'rose';
+
+export interface CourseItem {
+  id: string;
+  name: string;
+  semester: string;
+  weight_label: string;
+  accent: AccentKind;
+  subtitle: string;
+  benefit: string;
+  target_score: string;
+  sort_order: number;
+  lesson_count: number;
+  question_count: number;
+  glossary_count: number;
+  video_count: number;
+  first_topic: string;
+}
+
+export interface CourseVideo {
+  id: string;
+  course: string;
+  topic: string;
+  title: string;
+  provider: 'bilibili' | 'youtube' | 'zju' | 'mp4' | 'link';
+  url: string;
+  embed_url: string;
+  duration: string;
+  note: string;
+  created_at?: string;
+}
 
 export interface CourseStat {
   course: CourseName;

@@ -2,6 +2,8 @@ import type {
   AiGradeResult,
   AiStatus,
   CheatSheetsData,
+  CourseItem,
+  CourseVideo,
   ExamPaper,
   GlossaryTerm,
   MicroLesson,
@@ -54,6 +56,56 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   getOverview: () => req<OverviewData>('/api/overview'),
+  getCourses: () => req<CourseItem[]>('/api/courses'),
+  createCourse: (payload: {
+    name: string;
+    semester: string;
+    weight_label: string;
+    accent: string;
+    subtitle: string;
+    benefit: string;
+    target_score?: string;
+    starter_topic?: string;
+  }) => req<{ ok: boolean; id: string; name: string }>('/api/courses/create', { method: 'POST', body: JSON.stringify(payload) }),
+  deleteCourse: (name: string) =>
+    req<{ ok: boolean; deleted: string }>('/api/courses/delete', { method: 'POST', body: JSON.stringify({ name }) }),
+  exportCoursePack: (course: string) =>
+    req<Record<string, unknown>>(`/api/courses/export-pack?course=${encodeURIComponent(course)}`),
+  importCoursePack: (pack: unknown) =>
+    req<{ ok: boolean; course: string; micro_lessons: number; glossary: number; questions: number; videos: number; past_exams: number }>(
+      '/api/courses/import-pack',
+      { method: 'POST', body: JSON.stringify(pack) }
+    ),
+  createLesson: (payload: {
+    course: string;
+    topic: string;
+    day_assigned?: number;
+    plain_summary: string;
+    bilingual_key_points: string[] | string;
+    exam_template: string;
+  }) => req<{ ok: boolean; lesson: MicroLesson }>('/api/lessons/create', { method: 'POST', body: JSON.stringify(payload) }),
+  createPastExam: (payload: { course: string; year_label: string; title: string; structure_summary?: string; content: string }) =>
+    req<{ ok: boolean; id: string }>('/api/past-exams/create', { method: 'POST', body: JSON.stringify(payload) }),
+  getVideos: (course?: string, topic?: string) => {
+    const q = new URLSearchParams();
+    if (course) q.set('course', course);
+    if (topic) q.set('topic', topic);
+    const qs = q.toString();
+    return req<CourseVideo[]>(`/api/videos${qs ? `?${qs}` : ''}`);
+  },
+  createVideo: (payload: { course: string; topic: string; title: string; url: string; duration?: string; note?: string }) =>
+    req<{ ok: boolean; id: string; provider: string; embed_url: string }>('/api/videos/create', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteVideo: (id: string) =>
+    req<{ ok: boolean }>('/api/videos/delete', { method: 'POST', body: JSON.stringify({ id }) }),
+  aiBootstrapUnit: (payload: { course: string; topic: string; raw_notes: string; model?: string }) =>
+    req<{ ok: boolean; lesson: MicroLesson; glossary_added: number; questions_added: number }>('/api/ai/bootstrap-unit', {
+      method: 'POST',
+      headers: aiHeaders(),
+      body: JSON.stringify({ model: getStoredAiPrefs().model, ...payload }),
+    }),
   getMicroLessons: () => req<MicroLesson[]>('/api/micro-lessons'),
   getPastExams: () => req<PastExamsPayload>('/api/past-exams'),
   getCheatsheets: () => req<CheatSheetsData>('/api/cheatsheets'),

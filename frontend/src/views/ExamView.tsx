@@ -14,19 +14,31 @@ import {
 import { api } from '../api';
 import { MathText } from '../components/MathText';
 import { useToast } from '../components/Toast';
-import type { CourseName, ExamPaper, GlossaryTerm, Question } from '../types';
+import type { CourseItem, CourseName, ExamPaper, GlossaryTerm, Question } from '../types';
 
 interface ExamViewProps {
+  courses?: CourseItem[];
+  initialCourse?: CourseName;
   glossary: GlossaryTerm[];
   onRefresh: () => void;
   onOpenLesson: (course: string, topic: string) => void;
 }
 
-const COURSES: CourseName[] = ['认知心理学', '发展心理学', '心理测量'];
+const DEFAULT_COURSES: CourseName[] = ['认知心理学', '发展心理学', '心理测量'];
 
-export const ExamView: React.FC<ExamViewProps> = ({ glossary, onRefresh, onOpenLesson }) => {
+export const ExamView: React.FC<ExamViewProps> = ({
+  courses = [],
+  initialCourse,
+  glossary,
+  onRefresh,
+  onOpenLesson,
+}) => {
   const toast = useToast();
-  const [course, setCourse] = useState<CourseName>('认知心理学');
+  const courseList = useMemo<CourseName[]>(
+    () => (courses.length > 0 ? courses.map((c) => c.name) : DEFAULT_COURSES),
+    [courses]
+  );
+  const [course, setCourse] = useState<CourseName>(initialCourse || courseList[0] || '认知心理学');
   const [kind, setKind] = useState<'past' | 'blind'>('past');
   const [paper, setPaper] = useState<ExamPaper | null>(null);
   const [loading, setLoading] = useState(false);
@@ -60,6 +72,12 @@ export const ExamView: React.FC<ExamViewProps> = ({ glossary, onRefresh, onOpenL
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    if (initialCourse && courseList.includes(initialCourse)) {
+      setCourse(initialCourse);
+    }
+  }, [initialCourse, courseList]);
 
   useEffect(() => {
     loadPaper(course, kind);
@@ -201,7 +219,8 @@ export const ExamView: React.FC<ExamViewProps> = ({ glossary, onRefresh, onOpenL
     };
   }, [paper, examResults, resultById, selfGradedMap]);
 
-  const zc = course === '认知心理学' ? 'zone-cog' : course === '发展心理学' ? 'zone-dev' : 'zone-mea';
+  const curCourseMeta = courses.find((c) => c.name === course);
+  const zc = `zone-${curCourseMeta?.accent || (course === '认知心理学' ? 'mint' : course === '发展心理学' ? 'coral' : 'sky')}`;
 
   return (
     <div className={`space-y-6 ${zc}`}>
@@ -219,7 +238,7 @@ export const ExamView: React.FC<ExamViewProps> = ({ glossary, onRefresh, onOpenL
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
-            {COURSES.map((c) => (
+            {courseList.map((c) => (
               <button
                 key={c}
                 type="button"

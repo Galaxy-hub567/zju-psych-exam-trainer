@@ -10,10 +10,10 @@ from typing import Any
 
 DEFAULT_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")
 SUPPORTED_MODELS = [
-    {"id": "gemini-3.8-flash", "label": "Gemini 3.8 Flash（默认 · 均衡快速）"},
-    {"id": "gemini-3.5-flash-lite", "label": "Gemini 3.5 Flash-Lite（极速轻量）"},
-    {"id": "gemini-4-carbon", "label": "Gemini 4 Carbon（最新最强深度推理）"},
-    {"id": "gemini-4-neon", "label": "Gemini 4 Neon（高效旗舰推理）"},
+    {"id": "gemini-3.8-flash", "label": "Gemini 3.8 Flash（免费可用 · 默认推荐）"},
+    {"id": "gemini-3.5-flash-lite", "label": "Gemini 3.5 Flash-Lite（免费可用 · 极速轻量）"},
+    {"id": "gemini-4-carbon", "label": "Gemini 4 Carbon（需付费层 · 最强深度推理）"},
+    {"id": "gemini-4-neon", "label": "Gemini 4 Neon（需付费层 · 高效旗舰推理）"},
 ]
 
 MODEL_ALIASES = {
@@ -112,6 +112,8 @@ def call_gemini(
             msg = err_json.get("error", {}).get("message") or err_body[:240]
         except Exception:
             msg = err_body[:240]
+        if exc.code == 429 and "free tier" in msg.lower() and "limit: 0" in msg.lower():
+            msg = f"模型 {chosen_model} 仅限付费层使用（免费 Key 额度为 0），请在右上角⚙设置中切换为「Gemini 3.8 Flash」或「Gemini 3.5 Flash-Lite」即可免费使用！"
         return {"ok": False, "status": exc.code, "error": f"Gemini API HTTP {exc.code}: {msg}"}
     except Exception as exc:
         return {"ok": False, "status": 502, "error": f"调用 Gemini API 失败：{exc}"}

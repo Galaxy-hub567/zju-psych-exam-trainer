@@ -85,6 +85,29 @@ def validate_question_dict(q: dict) -> str | None:
     return None
 
 
+def parse_video_url(raw_url: str) -> tuple[str, str]:
+    """Return (provider, embed_url) for Bilibili, YouTube, ZJU Classroom, MP4/WebM, or generic link."""
+    url = (raw_url or "").strip()
+    if not url:
+        return "link", ""
+    # Bilibili BV id
+    m_bv = re.search(r"(BV[0-9A-Za-z]{8,14})", url)
+    if m_bv or "bilibili.com" in url.lower():
+        bvid = m_bv.group(1) if m_bv else ""
+        embed = f"https://player.bilibili.com/player.html?bvid={bvid}&high_quality=1&danmaku=0" if bvid else ""
+        return "bilibili", embed
+    # YouTube
+    m_yt = re.search(r"(?:youtube\.com/(?:watch\?v=|embed/|shorts/)|youtu\.be/)([A-Za-z0-9_-]{11})", url)
+    if m_yt:
+        vid = m_yt.group(1)
+        return "youtube", f"https://www.youtube-nocookie.com/embed/{vid}"
+    if "classroom.zju.edu.cn" in url.lower():
+        return "link", ""
+    if re.search(r"\.(mp4|webm|ogg)(\?.*)?$", url.lower()):
+        return "mp4", url
+    return "link", ""
+
+
 class TrainerDB:
     def __init__(self, db_path: Path):
         self.db_path = db_path
@@ -200,6 +223,39 @@ class TrainerDB:
                     payload_json TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS courses (
+                    id TEXT PRIMARY KEY,
+                    name TEXT UNIQUE NOT NULL,
+                    semester TEXT NOT NULL DEFAULT '2025–2026 秋冬',
+                    weight_label TEXT NOT NULL DEFAULT '期末占比 50%',
+                    accent TEXT NOT NULL DEFAULT 'mint',
+                    subtitle TEXT NOT NULL DEFAULT '',
+                    benefit TEXT NOT NULL DEFAULT '',
+                    target_score TEXT NOT NULL DEFAULT '85',
+                    sort_order INTEGER NOT NULL DEFAULT 10,
+                    created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS course_videos (
+                    id TEXT PRIMARY KEY,
+                    course TEXT NOT NULL,
+                    topic TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    provider TEXT NOT NULL DEFAULT 'link',
+                    url TEXT NOT NULL,
+                    embed_url TEXT NOT NULL DEFAULT '',
+                    duration TEXT NOT NULL DEFAULT '',
+                    note TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS custom_past_exams (
+                    id TEXT PRIMARY KEY,
+                    course TEXT NOT NULL,
+                    year_label TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    structure_summary TEXT NOT NULL DEFAULT '',
+                    content TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
                 """
             )
 
@@ -250,6 +306,33 @@ class TrainerDB:
                         (g["id"], g["course"], g["topic"], g["zh"], g["en"], g.get("abbr", ""), json.dumps(g, ensure_ascii=False)),
                     )
 
+            c_cnt = c.execute("SELECT COUNT(*) FROM courses").fetchone()[0]
+            if c_cnt == 0:
+                now = now_iso()
+                defaults = [
+                    ("crs-cog", "认知心理学", "2025–2026 秋冬", "Day 1–7 · 期末占比 60%", "mint", "记忆 / 注意 / 实验范式", "攻克英文术语卡壳与「6选5 / 4选3」大题骨架，优先抢下最大分值。", "85", 1, now),
+                    ("crs-dev", "发展心理学", "2025–2026 秋冬", "Day 8–13 · 期末占比 50%", "coral", "研究设计 / 理论流派 / 毕生发展", "厘清皮亚杰、维果茨基与埃里克森易混阶段，名解填空直接套模板。", "85", 2, now),
+                    ("crs-mea", "心理测量", "2025–2026 秋冬", "Day 14–17 · 期末占比 30%", "sky", "CTT / 信效度 / IRT 模型", "交互滑块秒懂 ICC 曲线与分数换算，公式连算题套路一次打通。", "85", 3, now),
+                ]
+                for row in defaults:
+                    c.execute(
+                        """INSERT OR IGNORE INTO courses (id, name, semester, weight_label, accent, subtitle, benefit, target_score, sort_order, created_at)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        row,
+                    )
+
+            # Remove any legacy ZJU classroom entries and sync curated web short videos
+            c.execute("DELETE FROM course_videos WHERE provider='zju' OR url LIKE '%classroom.zju.edu.cn%'")
+            if (DATA_DIR / "videos_seed.json").exists():
+                vids = json.loads((DATA_DIR / "videos_seed.json").read_text(encoding="utf-8"))
+                now = now_iso()
+                for v in vids:
+                    c.execute(
+                        """INSERT OR IGNORE INTO course_videos (id, course, topic, title, provider, url, embed_url, duration, note, created_at)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        (v["id"], v["course"], v["topic"], v["title"], v.get("provider", "link"), v["url"], v.get("embed_url", ""), v.get("duration", ""), v.get("note", ""), now),
+                    )
+
     def get_micro_lesson(self, course: str, topic: str) -> dict | None:
         with self.conn() as c:
             row = c.execute(
@@ -259,7 +342,8 @@ class TrainerDB:
 
     def get_overview(self) -> dict:
         with self.conn() as c:
-            courses = ["认知心理学", "发展心理学", "心理测量"]
+            c_rows = c.execute("SELECT name FROM courses ORDER BY sort_order, created_at").fetchall()
+            courses = [r["name"] for r in c_rows] or ["认知心理学", "发展心理学", "心理测量"]
             course_stats = []
             for course in courses:
                 total_q = c.execute("SELECT COUNT(*) FROM questions WHERE course=? AND blind_test=0", (course,)).fetchone()[0]
@@ -834,6 +918,221 @@ class TrainerDB:
                 )
         return {"ok": True}
 
+    def list_courses(self) -> list[dict]:
+        with self.conn() as c:
+            rows = c.execute("SELECT * FROM courses ORDER BY sort_order, created_at").fetchall()
+            out = []
+            for r in rows:
+                d = dict(r)
+                cname = d["name"]
+                d["lesson_count"] = c.execute("SELECT COUNT(*) FROM micro_lessons WHERE course=?", (cname,)).fetchone()[0]
+                d["question_count"] = c.execute("SELECT COUNT(*) FROM questions WHERE course=?", (cname,)).fetchone()[0]
+                d["glossary_count"] = c.execute("SELECT COUNT(*) FROM glossary WHERE course=?", (cname,)).fetchone()[0]
+                d["video_count"] = c.execute("SELECT COUNT(*) FROM course_videos WHERE course=?", (cname,)).fetchone()[0]
+                first_ml = c.execute("SELECT topic FROM micro_lessons WHERE course=? ORDER BY day_assigned, id LIMIT 1", (cname,)).fetchone()
+                d["first_topic"] = first_ml["topic"] if first_ml else ""
+                out.append(d)
+            return out
+
+    def create_course(self, body: dict) -> tuple[int, dict]:
+        name = str(body.get("name") or "").strip()
+        if not name:
+            return 400, {"error": "请输入课程名称"}
+        semester = str(body.get("semester") or "2026–2027 秋冬").strip()
+        accent = str(body.get("accent") or "mint").strip().lower()
+        if accent not in ("mint", "coral", "sky", "amber", "rose"):
+            accent = "mint"
+        weight = str(body.get("weight_label") or "期末占比 50%").strip()
+        subtitle = str(body.get("subtitle") or "核心机制 / 真题高频").strip()
+        benefit = str(body.get("benefit") or "模块化双语微课、视频课堂与真题变式一站式冲刺。").strip()
+        target = str(body.get("target_score") or "85").strip()
+        cid = f"crs-{secrets.token_hex(4)}"
+        now = now_iso()
+        with self.conn() as c:
+            exists = c.execute("SELECT 1 FROM courses WHERE name=?", (name,)).fetchone()
+            if exists:
+                return 409, {"error": f"课程「{name}」已存在"}
+            max_ord = c.execute("SELECT COALESCE(MAX(sort_order), 10) FROM courses").fetchone()[0]
+            c.execute(
+                """INSERT INTO courses (id, name, semester, weight_label, accent, subtitle, benefit, target_score, sort_order, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (cid, name, semester, weight, accent, subtitle, benefit, target, int(max_ord) + 1, now),
+            )
+            # Optionally seed a welcome starter lesson if requested
+            if body.get("create_starter_lesson", True):
+                ml_id = f"ml-{secrets.token_hex(4)}"
+                topic = str(body.get("starter_topic") or "导论与核心考纲").strip()
+                ml_obj = {
+                    "id": ml_id,
+                    "course": name,
+                    "topic": topic,
+                    "day_assigned": 1,
+                    "exam_priority": "高优先级",
+                    "est_minutes": 3,
+                    "plain_summary": f"这是《{name}》的起始微课单元。你可以在「课程工坊」中使用 AI 讲义一键建课，或手动粘贴讲义、视频与历年卷。",
+                    "bilingual_key_points": ["**核心框架**：先梳理考纲章节与分值分布", "**高分策略**：优先刷历年卷高频题与实验/计算模型"],
+                    "confusable_pairs": [],
+                    "exam_template": "先给出核心定义（中英双语）→ 列出关键机制/公式 → 举一个经典实例并下结论。",
+                    "worked_example": {
+                        "prompt": f"请简述《{name}》本单元最核心的研究对象与考试重点。",
+                        "analysis_steps": ["1. 写出学科定义与研究对象", "2. 结合课堂重点举出关键概念"],
+                        "reference_answer": "可在课程工坊编辑替换为本课程第一道核心母题。",
+                        "rubric": ["概念定义准确", "关键机制完整"],
+                        "source": "新建课程初始模板",
+                    },
+                    "interactive_widget_id": None,
+                    "slide_ids": [],
+                    "source_refs": [f"{semester} · 课程工坊创建"],
+                }
+                c.execute(
+                    "INSERT INTO micro_lessons (id, course, topic, day_assigned, payload_json) VALUES (?, ?, ?, ?, ?)",
+                    (ml_id, name, topic, 1, json.dumps(ml_obj, ensure_ascii=False)),
+                )
+                c.execute("INSERT OR IGNORE INTO topic_mastery (course, topic) VALUES (?, ?)", (name, topic))
+        return 200, {"ok": True, "id": cid, "name": name}
+
+    def delete_course(self, name: str) -> tuple[int, dict]:
+        if name in ("认知心理学", "发展心理学", "心理测量"):
+            return 400, {"error": "内置心理学三科课程受保护，不可删除"}
+        with self.conn() as c:
+            c.execute("DELETE FROM courses WHERE name=?", (name,))
+            c.execute("DELETE FROM micro_lessons WHERE course=?", (name,))
+            c.execute("DELETE FROM glossary WHERE course=?", (name,))
+            c.execute("DELETE FROM questions WHERE course=?", (name,))
+            c.execute("DELETE FROM course_videos WHERE course=?", (name,))
+            c.execute("DELETE FROM custom_past_exams WHERE course=?", (name,))
+            c.execute("DELETE FROM topic_mastery WHERE course=?", (name,))
+        return 200, {"ok": True, "deleted": name}
+
+    def create_micro_lesson(self, body: dict) -> tuple[int, dict]:
+        course = str(body.get("course") or "").strip()
+        topic = str(body.get("topic") or "").strip()
+        if not course or not topic:
+            return 400, {"error": "课程名与考点标题不能为空"}
+        ml_id = str(body.get("id") or f"ml-{secrets.token_hex(4)}")
+        day_assigned = int(body.get("day_assigned", 1))
+        kps = body.get("bilingual_key_points") or []
+        if isinstance(kps, str):
+            kps = [x.strip() for x in kps.splitlines() if x.strip()]
+        ml_obj = {
+            "id": ml_id,
+            "course": course,
+            "topic": topic,
+            "day_assigned": day_assigned,
+            "exam_priority": str(body.get("exam_priority") or "高频必考"),
+            "est_minutes": int(body.get("est_minutes", 3)),
+            "plain_summary": str(body.get("plain_summary") or "").strip() or f"{topic} 核心大白话机制总结。",
+            "bilingual_key_points": kps or ["**核心概念**：请补充得分关键词"],
+            "confusable_pairs": body.get("confusable_pairs") or [],
+            "exam_template": str(body.get("exam_template") or "定义 + 核心机制 + 典型例证。").strip(),
+            "worked_example": body.get("worked_example") or {
+                "prompt": f"请结合实例阐述「{topic}」的核心机制。",
+                "analysis_steps": ["拆解关键词", "分条作答"],
+                "reference_answer": "参考微课核心机制分条作答即可得分。",
+                "rubric": ["核心定义准确", "机制逻辑清晰"],
+                "source": "课程工坊自建",
+            },
+            "interactive_widget_id": body.get("interactive_widget_id") or None,
+            "slide_ids": body.get("slide_ids") or [],
+            "source_refs": body.get("source_refs") or ["课程工坊自定义讲义"],
+        }
+        with self.conn() as c:
+            c.execute(
+                "INSERT OR REPLACE INTO micro_lessons (id, course, topic, day_assigned, payload_json) VALUES (?, ?, ?, ?, ?)",
+                (ml_id, course, topic, day_assigned, json.dumps(ml_obj, ensure_ascii=False)),
+            )
+            c.execute("INSERT OR IGNORE INTO topic_mastery (course, topic) VALUES (?, ?)", (course, topic))
+        return 200, {"ok": True, "lesson": ml_obj}
+
+    def export_course_pack(self, course: str) -> tuple[int, dict]:
+        with self.conn() as c:
+            crow = c.execute("SELECT * FROM courses WHERE name=?", (course,)).fetchone()
+            if not crow:
+                return 404, {"error": f"课程「{course}」不存在"}
+            mls = [json.loads(r["payload_json"]) for r in c.execute("SELECT payload_json FROM micro_lessons WHERE course=?", (course,)).fetchall()]
+            gls = [json.loads(r["payload_json"]) for r in c.execute("SELECT payload_json FROM glossary WHERE course=?", (course,)).fetchall()]
+            qs = [json.loads(r["payload_json"]) for r in c.execute("SELECT payload_json FROM questions WHERE course=?", (course,)).fetchall()]
+            vids = [dict(r) for r in c.execute("SELECT * FROM course_videos WHERE course=?", (course,)).fetchall()]
+            pex = [dict(r) for r in c.execute("SELECT * FROM custom_past_exams WHERE course=?", (course,)).fetchall()]
+        return 200, {
+            "pack_version": 1,
+            "course": dict(crow),
+            "micro_lessons": mls,
+            "glossary": gls,
+            "questions": qs,
+            "videos": vids,
+            "past_exams": pex,
+        }
+
+    def import_course_pack(self, body: dict) -> tuple[int, dict]:
+        cinfo = body.get("course")
+        if not isinstance(cinfo, dict) or not (cinfo.get("name") or "").strip():
+            return 400, {"error": "无效课程包：缺少 course.name"}
+        cname = cinfo["name"].strip()
+        now = now_iso()
+        with self.conn() as c:
+            c.execute(
+                """INSERT OR REPLACE INTO courses (id, name, semester, weight_label, accent, subtitle, benefit, target_score, sort_order, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    cinfo.get("id") or f"crs-{secrets.token_hex(4)}",
+                    cname,
+                    cinfo.get("semester") or "2026–2027 秋冬",
+                    cinfo.get("weight_label") or "期末占比 50%",
+                    cinfo.get("accent") or "mint",
+                    cinfo.get("subtitle") or "",
+                    cinfo.get("benefit") or "",
+                    str(cinfo.get("target_score") or "85"),
+                    int(cinfo.get("sort_order") or 20),
+                    now,
+                ),
+            )
+            ml_n = 0
+            for m in body.get("micro_lessons") or []:
+                m["course"] = cname
+                c.execute(
+                    "INSERT OR REPLACE INTO micro_lessons (id, course, topic, day_assigned, payload_json) VALUES (?, ?, ?, ?, ?)",
+                    (m.get("id") or f"ml-{secrets.token_hex(4)}", cname, m["topic"], int(m.get("day_assigned", 1)), json.dumps(m, ensure_ascii=False)),
+                )
+                c.execute("INSERT OR IGNORE INTO topic_mastery (course, topic) VALUES (?, ?)", (cname, m["topic"]))
+                ml_n += 1
+            gl_n = 0
+            for g in body.get("glossary") or []:
+                g["course"] = cname
+                c.execute(
+                    "INSERT OR REPLACE INTO glossary (id, course, topic, zh, en, abbr, payload_json) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (g.get("id") or f"gl-{secrets.token_hex(4)}", cname, g.get("topic", ""), g["zh"], g.get("en", ""), g.get("abbr", ""), json.dumps(g, ensure_ascii=False)),
+                )
+                gl_n += 1
+            q_n = 0
+            for q in body.get("questions") or []:
+                q["course"] = cname
+                if validate_question_dict(q) is None:
+                    c.execute(
+                        """INSERT OR IGNORE INTO questions (id, course, topic, type, difficulty, blind_test, payload_json, content_hash, created_at)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        (q["id"], cname, q["topic"], q["type"], q.get("difficulty", "basic"), 1 if q.get("blind_test") else 0, json.dumps(q, ensure_ascii=False), canonical_hash(q), now),
+                    )
+                    q_n += 1
+            v_n = 0
+            for v in body.get("videos") or []:
+                prov, emb = parse_video_url(v.get("url", ""))
+                c.execute(
+                    """INSERT OR REPLACE INTO course_videos (id, course, topic, title, provider, url, embed_url, duration, note, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (v.get("id") or f"vid-{secrets.token_hex(4)}", cname, v.get("topic", ""), v["title"], v.get("provider") or prov, v["url"], v.get("embed_url") or emb, v.get("duration", ""), v.get("note", ""), now),
+                )
+                v_n += 1
+            pe_n = 0
+            for pe in body.get("past_exams") or []:
+                c.execute(
+                    """INSERT OR REPLACE INTO custom_past_exams (id, course, year_label, title, structure_summary, content, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                    (pe.get("id") or f"pe-{secrets.token_hex(4)}", cname, pe.get("year_label", "自定义历年卷"), pe["title"], pe.get("structure_summary", ""), pe.get("content", ""), now),
+                )
+                pe_n += 1
+        return 200, {"ok": True, "course": cname, "micro_lessons": ml_n, "glossary": gl_n, "questions": q_n, "videos": v_n, "past_exams": pe_n}
+
 
 class TrainerHandler(BaseHTTPRequestHandler):
     server_version = "ZjuPsychTrainer/1.0"
@@ -899,6 +1198,24 @@ class TrainerHandler(BaseHTTPRequestHandler):
             past_kinds = {"历史题面", "回忆题整理", "根据旧题改编"}
             with db.conn() as c:
                 rows = c.execute("SELECT payload_json FROM questions WHERE blind_test=0 ORDER BY course, id").fetchall()
+                custom_pe = [dict(r) for r in c.execute("SELECT * FROM custom_past_exams ORDER BY created_at DESC").fetchall()]
+            merged_archives = list(arc_data.get("archives", []))
+            for cp in custom_pe:
+                lines = [ln.strip() for ln in (cp.get("content") or "").splitlines() if ln.strip()]
+                blocks = [{"type": "heading" if re.match(r"^(一|二|三|四|五|六)、|^\d+[\.、]", ln) else "text", "text": ln} for ln in lines]
+                merged_archives.append({
+                    "id": cp["id"],
+                    "course": cp["course"],
+                    "year_label": cp["year_label"],
+                    "title": cp["title"],
+                    "structure_summary": cp.get("structure_summary") or "课程工坊录入原卷",
+                    "highlights": ["自定义历年卷", "支持遮罩背题模式"],
+                    "char_count": len(cp.get("content") or ""),
+                    "image_count": 0,
+                    "images": [],
+                    "blocks": blocks,
+                    "content": cp.get("content") or "",
+                })
             past_qs = []
             topic_hits: dict[str, int] = {}
             for r in rows:
@@ -909,15 +1226,39 @@ class TrainerHandler(BaseHTTPRequestHandler):
                     key = f"{q['course']}::{q['topic']}"
                     topic_hits[key] = topic_hits.get(key, 0) + 1
             return self._send_json(200, {
-                "archives": arc_data.get("archives", []),
+                "archives": merged_archives,
                 "questions": past_qs,
                 "topic_hits": topic_hits or arc_data.get("topic_hits", {}),
                 "stats": {
-                    "archive_count": len(arc_data.get("archives", [])),
+                    "archive_count": len(merged_archives),
                     "real_question_count": len(past_qs),
-                    "total_images": arc_data.get("total_images", sum(a.get("image_count", 0) for a in arc_data.get("archives", []))),
+                    "total_images": sum(a.get("image_count", 0) for a in merged_archives),
                 },
             })
+
+        if path == "/api/courses":
+            return self._send_json(200, db.list_courses())
+
+        if path == "/api/courses/export-pack":
+            cname = (qs.get("course") or [""])[0]
+            sc, res = db.export_course_pack(cname)
+            return self._send_json(sc, res)
+
+        if path == "/api/videos":
+            course = (qs.get("course") or [""])[0]
+            topic = (qs.get("topic") or [""])[0]
+            with db.conn() as c:
+                sql = "SELECT * FROM course_videos WHERE 1=1"
+                params: list[str] = []
+                if course and course != "全部":
+                    sql += " AND course=?"
+                    params.append(course)
+                if topic:
+                    sql += " AND topic=?"
+                    params.append(topic)
+                sql += " ORDER BY created_at DESC"
+                rows = c.execute(sql, params).fetchall()
+            return self._send_json(200, [dict(r) for r in rows])
 
         if path == "/api/progress/export":
             return self._send_json(200, db.export_progress_bundle())
@@ -1023,12 +1364,54 @@ class TrainerHandler(BaseHTTPRequestHandler):
             kind = (qs.get("kind") or ["past"])[0]
             papers = json.loads((DATA_DIR / "exam_papers.json").read_text(encoding="utf-8"))
             paper = next((p for p in papers if p["course"] == course and p["kind"] == kind), None)
-            if not paper:
-                return self._send_json(404, {"error": "Exam paper not found"})
             with db.conn() as c:
                 q_map = {}
                 for r in c.execute("SELECT id, payload_json FROM questions WHERE course=?", (course,)).fetchall():
                     q_map[r["id"]] = strip_secrets(json.loads(r["payload_json"]))
+            if not paper:
+                # Auto-assemble a dynamic mock exam paper for custom / next-semester courses
+                pool = [q for q in q_map.values() if (q.get("blind_test") if kind == "blind" else True)]
+                if not pool:
+                    return self._send_json(
+                        404,
+                        {"error": f"《{course}》暂未积累足够的{'盲测' if kind == 'blind' else ''}模考题，请先在「课程工坊」用 AI 讲义建课或导入题库。"},
+                    )
+                obj_qs = [q for q in pool if q.get("type") in ("choice", "judge")]
+                fill_qs = [q for q in pool if q.get("type") == "fill"]
+                short_qs = [q for q in pool if q.get("type") == "short"]
+                dyn_sections = []
+                if obj_qs:
+                    dyn_sections.append({
+                        "name": "一、客观选择与判断",
+                        "required_count": len(obj_qs),
+                        "points_each": 2,
+                        "question_ids": [q["id"] for q in obj_qs],
+                        "questions": obj_qs,
+                    })
+                if fill_qs:
+                    dyn_sections.append({
+                        "name": "二、核心概念填空",
+                        "required_count": len(fill_qs),
+                        "points_each": 3,
+                        "question_ids": [q["id"] for q in fill_qs],
+                        "questions": fill_qs,
+                    })
+                if short_qs:
+                    dyn_sections.append({
+                        "name": "三、简答与论述",
+                        "required_count": len(short_qs),
+                        "points_each": 10,
+                        "question_ids": [q["id"] for q in short_qs],
+                        "questions": short_qs,
+                    })
+                return self._send_json(200, {
+                    "id": f"dyn-{course}-{kind}",
+                    "course": course,
+                    "kind": kind,
+                    "title": f"《{course}》自动组卷{'盲测' if kind == 'blind' else '仿真'}模考（{len(pool)} 题）",
+                    "duration_minutes": max(30, min(90, len(pool) * 3)),
+                    "sections": dyn_sections,
+                })
             enriched_sections = []
             for sec in paper["sections"]:
                 enriched_sections.append({
@@ -1320,6 +1703,136 @@ class TrainerHandler(BaseHTTPRequestHandler):
             sid = int(body.get("snapshot_id", 0))
             sc, res = db.rollback_snapshot(sid)
             return self._send_json(sc, res)
+
+        if path == "/api/courses/create":
+            sc, res = db.create_course(body)
+            return self._send_json(sc, res)
+
+        if path == "/api/courses/delete":
+            sc, res = db.delete_course(str(body.get("name") or ""))
+            return self._send_json(sc, res)
+
+        if path == "/api/courses/import-pack":
+            sc, res = db.import_course_pack(body)
+            return self._send_json(sc, res)
+
+        if path == "/api/lessons/create":
+            sc, res = db.create_micro_lesson(body)
+            return self._send_json(sc, res)
+
+        if path == "/api/past-exams/create":
+            course = str(body.get("course") or "").strip()
+            title = str(body.get("title") or "").strip()
+            content = str(body.get("content") or "").strip()
+            if not course or not title or not content:
+                return self._send_json(400, {"error": "请填写课程名、试卷标题与试卷内容"})
+            pe_id = f"pe-{secrets.token_hex(4)}"
+            with db.conn() as c:
+                c.execute(
+                    """INSERT INTO custom_past_exams (id, course, year_label, title, structure_summary, content, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                    (pe_id, course, str(body.get("year_label") or "自定义真题卷").strip(), title, str(body.get("structure_summary") or "自由录入历年卷").strip(), content, now_iso()),
+                )
+            return self._send_json(200, {"ok": True, "id": pe_id})
+
+        if path == "/api/videos/create":
+            course = str(body.get("course") or "").strip()
+            topic = str(body.get("topic") or "").strip()
+            title = str(body.get("title") or "").strip()
+            url = str(body.get("url") or "").strip()
+            if not course or not title or not url:
+                return self._send_json(400, {"error": "请填写课程、视频标题与视频链接"})
+            provider, embed_url = parse_video_url(url)
+            vid = f"vid-{secrets.token_hex(4)}"
+            with db.conn() as c:
+                c.execute(
+                    """INSERT INTO course_videos (id, course, topic, title, provider, url, embed_url, duration, note, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (vid, course, topic, title, provider, url, embed_url, str(body.get("duration") or "").strip(), str(body.get("note") or "").strip(), now_iso()),
+                )
+            return self._send_json(200, {"ok": True, "id": vid, "provider": provider, "embed_url": embed_url})
+
+        if path == "/api/videos/delete":
+            vid = str(body.get("id") or "").strip()
+            with db.conn() as c:
+                c.execute("DELETE FROM course_videos WHERE id=?", (vid,))
+            return self._send_json(200, {"ok": True})
+
+        if path == "/api/ai/bootstrap-unit":
+            api_key, _ = ai_client.resolve_api_key(self.headers.get("X-Gemini-Api-Key"))
+            if not api_key:
+                return self._send_json(400, {"error": "请先配置 Gemini API Key（免费层选 Gemini 3.8 Flash）再使用 AI 一键建课"})
+            course = str(body.get("course") or "").strip()
+            topic = str(body.get("topic") or "").strip()
+            raw_notes = str(body.get("raw_notes") or "").strip()
+            if not course or not topic or not raw_notes:
+                return self._send_json(400, {"error": "请填写课程、单元名与讲义/大纲文本"})
+            prompt = (
+                f"请将以下《{course}》「{topic}」讲义提炼为结构化考试速通包，**仅返回一个合法 JSON 对象**：\n"
+                f"讲义材料：\n{raw_notes[:5000]}\n\n"
+                f"返回格式：\n"
+                f'{{"plain_summary": "3句大白话讲透核心机制", '
+                f'"bilingual_key_points": ["**核心词 (English)**：得分解释1", "..."], '
+                f'"exam_template": "考场万能答题骨架（核心词用**加粗**）", '
+                f'"glossary": [{{"zh": "中文术语", "en": "English Term", "abbr": "", "plain_def": "大白话解释", "exam_trap": "易混坑"}}], '
+                f'"questions": [{{"type": "choice", "difficulty": "basic", "prompt": "题干", "options": ["A","B","C","D"], "answer_index": 0, "explanation": "解析"}}]}}'
+            )
+            res = ai_client.call_gemini(
+                api_key=api_key,
+                user_input=prompt,
+                model=body.get("model"),
+                base_url=self.headers.get("X-Gemini-Base-Url") or None,
+            )
+            if not res.get("ok"):
+                return self._send_json(int(res.get("status", 502)), {"error": res.get("error", "AI 建课失败")})
+            parsed = ai_client.parse_json_block(res["text"])
+            if not parsed:
+                return self._send_json(502, {"error": "AI 返回的结构无法解析为 JSON，请重试"})
+            # Save micro-lesson, glossary terms, and questions into SQLite
+            _, ml_res = db.create_micro_lesson({
+                "course": course,
+                "topic": topic,
+                "plain_summary": parsed.get("plain_summary", ""),
+                "bilingual_key_points": parsed.get("bilingual_key_points") or [],
+                "exam_template": parsed.get("exam_template", ""),
+                "source_refs": ["Gemini AI 讲义一键建课"],
+            })
+            gl_added = 0
+            q_added = 0
+            now = now_iso()
+            with db.conn() as c:
+                for g in (parsed.get("glossary") or [])[:8]:
+                    if g.get("zh"):
+                        gid = f"gl-ai-{secrets.token_hex(4)}"
+                        gobj = {
+                            "id": gid, "course": course, "topic": topic,
+                            "zh": g["zh"], "en": g.get("en", ""), "abbr": g.get("abbr", ""),
+                            "plain_def": g.get("plain_def", ""), "exam_trap": g.get("exam_trap", ""), "example": "",
+                        }
+                        c.execute(
+                            "INSERT OR IGNORE INTO glossary (id, course, topic, zh, en, abbr, payload_json) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                            (gid, course, topic, gobj["zh"], gobj["en"], gobj["abbr"], json.dumps(gobj, ensure_ascii=False)),
+                        )
+                        gl_added += 1
+                for q in (parsed.get("questions") or [])[:5]:
+                    qid = f"q-ai-{secrets.token_hex(4)}"
+                    qobj = {
+                        "id": qid, "course": course, "topic": topic,
+                        "type": q.get("type", "choice"), "difficulty": q.get("difficulty", "basic"),
+                        "blind_test": False, "prompt": q.get("prompt", ""),
+                        "options": q.get("options") or ["A", "B", "C", "D"],
+                        "answer_index": int(q.get("answer_index", 0)),
+                        "explanation": q.get("explanation", "见微课解析"),
+                        "source": {"kind": "依据教材或课件自编", "reference": "AI 讲义一键建课"},
+                    }
+                    if validate_question_dict(qobj) is None:
+                        c.execute(
+                            """INSERT OR IGNORE INTO questions (id, course, topic, type, difficulty, blind_test, payload_json, content_hash, created_at)
+                               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                            (qid, course, topic, qobj["type"], qobj["difficulty"], 0, json.dumps(qobj, ensure_ascii=False), canonical_hash(qobj), now),
+                        )
+                        q_added += 1
+            return self._send_json(200, {"ok": True, "lesson": ml_res["lesson"], "glossary_added": gl_added, "questions_added": q_added})
 
         return self._send_json(404, {"error": "Unknown API endpoint"})
 

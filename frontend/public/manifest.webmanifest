@@ -1,7 +1,7 @@
 {
-  "name": "PsyStudio · ZJU 心理学三门课冲刺",
-  "short_name": "PsyStudio",
-  "description": "面向浙大学生的《认知心理学》《发展心理学》《心理测量》20天期末速通与真题刷题工作台",
+  "name": "UniSprint Studio · 大学专业课全能速通工作台",
+  "short_name": "UniSprint",
+  "description": "跨学期通用大学专业课速通工作台：3分钟微课、90s配音动态短视频、全网精选短视频、历年图文原卷与 Gemini 助教",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#FFFFFF",

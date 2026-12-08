@@ -1,4 +1,4 @@
-const CACHE_NAME = 'psystudio-v2';
+const CACHE_NAME = 'unisprint-v3';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();

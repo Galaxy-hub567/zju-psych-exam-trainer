@@ -184,20 +184,59 @@ html[data-motion="reduced"] * {
 }
 
 /* ---------- Zone Modifiers ---------- */
-.zone-cog {
+.zone-cog, .zone-mint {
   --zone: var(--dio-mint);
   --zone-tint: var(--dio-mint-tint);
   --zone-deep: var(--dio-mint-deep);
 }
-.zone-dev {
+.zone-dev, .zone-coral {
   --zone: var(--dio-coral);
   --zone-tint: var(--dio-coral-tint);
   --zone-deep: var(--dio-coral-deep);
 }
-.zone-mea {
+.zone-mea, .zone-sky {
   --zone: var(--dio-sky);
   --zone-tint: var(--dio-sky-tint);
   --zone-deep: var(--dio-sky-deep);
+}
+.zone-amber {
+  --zone: var(--dio-amber);
+  --zone-tint: var(--dio-amber-tint);
+  --zone-deep: var(--dio-amber-deep);
+}
+.zone-rose {
+  --zone: var(--dio-rose);
+  --zone-tint: var(--dio-rose-tint);
+  --zone-deep: var(--dio-rose-deep);
+}
+
+/* ---------- Commercial Studio Ambient & Sidebar Polish ---------- */
+.studio-hero-wash {
+  position: relative;
+  border-radius: var(--r-xl);
+  background:
+    radial-gradient(62% 72% at 18% 0%, color-mix(in srgb, var(--dio-mint-tint) 68%, transparent), transparent 72%),
+    radial-gradient(56% 68% at 84% 6%, color-mix(in srgb, var(--dio-coral-tint) 58%, transparent), transparent 72%),
+    radial-gradient(48% 60% at 52% 100%, color-mix(in srgb, var(--dio-sky-tint) 55%, transparent), transparent 76%),
+    var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-1);
+}
+
+.studio-rail {
+  background: color-mix(in srgb, var(--bg-soft) 92%, var(--bg));
+  border-right: 1px solid var(--line);
+}
+
+.video-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--r-md);
+  overflow: hidden;
+  background: #141210;
+  border: 1px solid var(--line-mid);
+  box-shadow: var(--shadow-2);
 }
 
 /* ---------- Sticky Frosted Header ---------- */
