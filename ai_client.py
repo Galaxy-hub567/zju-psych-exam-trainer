@@ -12,8 +12,13 @@ DEFAULT_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")
 SUPPORTED_MODELS = [
     {"id": "gemini-3.8-flash", "label": "Gemini 3.8 Flash（默认 · 均衡快速）"},
     {"id": "gemini-3.5-flash-lite", "label": "Gemini 3.5 Flash-Lite（极速轻量）"},
-    {"id": "gemini-4-argon", "label": "Gemini 4 Argon（深度复杂推演）"},
+    {"id": "gemini-4-carbon", "label": "Gemini 4 Carbon（最新最强深度推理）"},
+    {"id": "gemini-4-neon", "label": "Gemini 4 Neon（高效旗舰推理）"},
 ]
+
+MODEL_ALIASES = {
+    "gemini-4-argon": "gemini-4-carbon",
+}
 
 INTERACTIONS_URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
 
@@ -68,6 +73,7 @@ def call_gemini(
 ) -> dict[str, Any]:
     """Call Gemini Interactions API via Python stdlib urllib.request (zero external deps)."""
     chosen_model = (model or DEFAULT_MODEL).strip() or DEFAULT_MODEL
+    chosen_model = MODEL_ALIASES.get(chosen_model, chosen_model)
     root = (base_url or os.environ.get("GEMINI_BASE_URL") or "https://generativelanguage.googleapis.com").strip().rstrip("/")
     endpoint = f"{root}/v1beta/interactions"
 

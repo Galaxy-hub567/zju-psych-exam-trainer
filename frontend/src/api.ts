@@ -17,9 +17,14 @@ import type {
 
 export function getStoredAiPrefs(): { apiKey: string; model: string; baseUrl: string } {
   try {
+    let savedModel = localStorage.getItem('psystudio.gemini_model') || 'gemini-3.8-flash';
+    if (savedModel === 'gemini-4-argon') {
+      savedModel = 'gemini-4-carbon';
+      localStorage.setItem('psystudio.gemini_model', savedModel);
+    }
     return {
       apiKey: localStorage.getItem('psystudio.gemini_key') || '',
-      model: localStorage.getItem('psystudio.gemini_model') || 'gemini-3.8-flash',
+      model: savedModel,
       baseUrl: localStorage.getItem('psystudio.gemini_base_url') || '',
     };
   } catch {

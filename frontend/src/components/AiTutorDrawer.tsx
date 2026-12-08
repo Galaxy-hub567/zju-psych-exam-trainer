@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Bot,
   CheckCircle2,
+  Copy,
   KeyRound,
   PlusCircle,
   Send,
@@ -274,9 +275,10 @@ export const AiTutorDrawer: React.FC<AiTutorDrawerProps> = ({
                     className="w-full px-3 py-1.5 rounded-xl border border-[var(--line-mid)] bg-[var(--surface)] text-[var(--text)]"
                   >
                     {(aiStatus?.supported_models || [
-                      { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash（默认）' },
-                      { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite（极速）' },
-                      { id: 'gemini-4-argon', label: 'Gemini 4 Argon（深度推理）' },
+                      { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash（默认 · 均衡快速）' },
+                      { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite（极速轻量）' },
+                      { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon（最新最强深度推理）' },
+                      { id: 'gemini-4-neon', label: 'Gemini 4 Neon（高效旗舰推理）' },
                     ]).map((m) => (
                       <option key={m.id} value={m.id}>
                         {m.label}
@@ -401,6 +403,17 @@ export const AiTutorDrawer: React.FC<AiTutorDrawerProps> = ({
                 style={{ background: 'var(--dio-amber-tint)', borderColor: 'var(--dio-amber-deep)', color: 'var(--dio-amber-deep)' }}
               >
                 ✨ 现场出一道变式题
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const prompt = `我正在复习浙大心理学期末闭卷考试，当前上下文如下：\n${pageContext}\n\n请用大白话+生活例子帮我讲懂这个考点，并列出考场必背英文术语与防混坑：`;
+                  navigator.clipboard?.writeText(prompt);
+                  toast('已复制完整考点提问词，可直接粘贴到 Gemini 网页版问！', 'ok');
+                }}
+                className="px-2.5 py-1 rounded-full text-[11px] border border-[var(--line-mid)] bg-[var(--surface)] text-[var(--text-secondary)] hover:border-[var(--dio-mint-deep)] cursor-pointer inline-flex items-center gap-1"
+              >
+                <Copy className="w-3 h-3" /> 复制提问词
               </button>
             </div>
 
