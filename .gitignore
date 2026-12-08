@@ -1,0 +1,13 @@
+# Raw handoff & draft staging (never push raw sources)
+sources/handoff/
+data/drafts/
+data/trainer.db
+data/trainer.db-*
+
+# Node & Python build caches
+frontend/node_modules/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.DS_Store
+Thumbs.db

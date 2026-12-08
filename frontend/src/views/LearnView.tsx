@@ -1,0 +1,455 @@
+import React, { useEffect, useState } from 'react';
+import {
+  BookOpen,
+  ChevronLeft,
+  ChevronRight,
+  Image as ImageIcon,
+  PlayCircle,
+  Sparkles,
+  Target,
+  X,
+} from 'lucide-react';
+import { api } from '../api';
+import { MathText } from '../components/MathText';
+import { QuestionRunner } from '../components/QuestionRunner';
+import { VisualizerHost } from '../components/visualizers/VisualizerHost';
+import type { CourseName, GlossaryTerm, MicroLesson, OverviewData, Question, SlideItem } from '../types';
+
+interface LearnViewProps {
+  lessons: MicroLesson[];
+  glossary: GlossaryTerm[];
+  slides: SlideItem[];
+  overview: OverviewData | null;
+  selectedCourse: CourseName;
+  selectedTopic: string;
+  onSelect: (course: CourseName, topic: string) => void;
+  onRefresh: () => void;
+}
+
+type LessonSection = 'core' | 'visuals' | 'template' | 'practice';
+
+export const LearnView: React.FC<LearnViewProps> = ({
+  lessons,
+  glossary,
+  slides,
+  overview,
+  selectedCourse,
+  selectedTopic,
+  onSelect,
+  onRefresh,
+}) => {
+  const [section, setSection] = useState<LessonSection>('core');
+  const [curQuestion, setCurQuestion] = useState<Question | null>(null);
+  const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
+  const [showWorkedAns, setShowWorkedAns] = useState(false);
+
+  const courseLessons = lessons.filter((l) => l.course === selectedCourse);
+  const curLesson = courseLessons.find((l) => l.topic === selectedTopic) || courseLessons[0];
+  const topicSlides = curLesson
+    ? slides.filter((s) => curLesson.slide_ids.includes(s.id) || (s.course === curLesson.course && s.topic === curLesson.topic))
+    : [];
+
+  useEffect(() => {
+    setShowWorkedAns(false);
+    setLightboxIdx(null);
+    if (section === 'practice' && curLesson) {
+      loadNext();
+    }
+  }, [curLesson?.id, section]);
+
+  useEffect(() => {
+    if (lightboxIdx === null) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLightboxIdx(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [lightboxIdx]);
+
+  const loadNext = async () => {
+    if (!curLesson) return;
+    const res = await api.getNextQuestion({ course: curLesson.course, topic: curLesson.topic, mode: 'learn' });
+    setCurQuestion(res.question);
+  };
+
+  const zoneClass =
+    selectedCourse === '认知心理学' ? 'zone-cog' : selectedCourse === '发展心理学' ? 'zone-dev' : 'zone-mea';
+
+  return (
+    <div className={`grid grid-cols-1 lg:grid-cols-12 gap-6 items-start ${zoneClass}`}>
+      {/* Left Chapter Rail */}
+      <aside className="lg:col-span-4 xl:col-span-3 space-y-3 lg:sticky lg:top-[88px]">
+        <div className="rounded-full border border-[var(--line)] bg-[var(--surface)] p-1.5 flex gap-1 shadow-[var(--shadow-1)]">
+          {(['认知心理学', '发展心理学', '心理测量'] as CourseName[]).map((c) => {
+            const active = selectedCourse === c;
+            return (
+              <button
+                key={c}
+                type="button"
+                onClick={() => {
+                  const first = lessons.find((l) => l.course === c);
+                  onSelect(c, first?.topic || '');
+                }}
+                className="flex-1 py-2 px-2 rounded-full text-xs font-semibold cursor-pointer transition-all"
+                style={
+                  active
+                    ? { background: 'var(--zone-deep)', color: 'var(--dio-white)' }
+                    : { color: 'var(--text-secondary)' }
+                }
+              >
+                {c.replace('心理学', '')}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="rounded-[22px] border border-[var(--line)] bg-[var(--surface)] p-2.5 space-y-1 max-h-[68vh] overflow-y-auto shadow-[var(--shadow-1)]">
+          {courseLessons.map((ml, idx) => {
+            const hm = overview?.topic_heatmap.find((h) => h.course === ml.course && h.topic === ml.topic);
+            const active = curLesson?.id === ml.id;
+            const dotColor =
+              hm?.status === 'mastered'
+                ? 'var(--dio-mint-deep)'
+                : hm?.status === 'needs_review'
+                ? 'var(--dio-coral-deep)'
+                : hm?.status === 'practicing'
+                ? 'var(--dio-sky-deep)'
+                : 'var(--line-mid)';
+
+            return (
+              <button
+                key={ml.id}
+                type="button"
+                onClick={() => onSelect(ml.course, ml.topic)}
+                className="w-full text-left px-3 py-2.5 rounded-xl text-xs transition-all cursor-pointer flex items-center justify-between gap-2"
+                style={
+                  active
+                    ? { background: 'var(--zone-tint)', color: 'var(--zone-deep)', fontWeight: 600 }
+                    : { color: 'var(--text-secondary)' }
+                }
+              >
+                <span className="truncate">
+                  <span className="font-mono opacity-60 mr-1.5">{String(idx + 1).padStart(2, '0')}</span>
+                  {ml.topic}
+                </span>
+                <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ background: dotColor }} title={hm?.status || 'unseen'} />
+              </button>
+            );
+          })}
+        </div>
+      </aside>
+
+      {/* Main Editorial Reading Canvas */}
+      <div className="lg:col-span-8 xl:col-span-9 space-y-5">
+        {curLesson ? (
+          <>
+            {/* Topic Header & Segmented Sub-tabs */}
+            <div className="rounded-[22px] border border-[var(--line)] bg-[var(--surface)] p-6 shadow-[var(--shadow-1)]">
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span
+                      className="px-2.5 py-0.5 rounded-full font-semibold"
+                      style={{ background: 'var(--zone-tint)', color: 'var(--zone-deep)' }}
+                    >
+                      {curLesson.course}
+                    </span>
+                    <span className="px-2.5 py-0.5 rounded-full bg-[var(--bg-alt)] text-[var(--text-muted)] font-mono tabular-nums">
+                      Day {curLesson.day_assigned} · {curLesson.exam_priority} · {curLesson.est_minutes} min
+                    </span>
+                  </div>
+                  <h1 className="text-2xl font-bold text-[var(--text)] mt-2.5" style={{ fontFamily: 'var(--font-display)' }}>
+                    {curLesson.topic}
+                  </h1>
+                </div>
+              </div>
+
+              {/* 4 Clean Segmented Sub-tabs */}
+              <div className="mt-5 pt-4 border-t border-[var(--line)] flex flex-wrap gap-2">
+                {[
+                  { key: 'core' as const, label: '① 核心机制与防混', icon: <BookOpen className="w-3.5 h-3.5" /> },
+                  {
+                    key: 'visuals' as const,
+                    label: `② 交互模拟与高清课件 (${topicSlides.length})`,
+                    icon: <ImageIcon className="w-3.5 h-3.5" />,
+                  },
+                  { key: 'template' as const, label: '③ 考场骨架与例题', icon: <Target className="w-3.5 h-3.5" /> },
+                  { key: 'practice' as const, label: '④ 单元变式闯关', icon: <PlayCircle className="w-3.5 h-3.5" /> },
+                ].map((t) => {
+                  const active = section === t.key;
+                  return (
+                    <button
+                      key={t.key}
+                      type="button"
+                      onClick={() => setSection(t.key)}
+                      className="px-3.5 py-2 rounded-full text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-all border"
+                      style={
+                        active
+                          ? { background: 'var(--zone-deep)', borderColor: 'var(--zone-deep)', color: 'var(--dio-white)' }
+                          : { background: 'var(--bg-soft)', borderColor: 'var(--line)', color: 'var(--text-secondary)' }
+                      }
+                    >
+                      {t.icon}
+                      {t.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Section 1: Core Mechanism & Confusable Pairs */}
+            {section === 'core' && (
+              <div className="space-y-5 animate-rise">
+                <div className="rounded-[22px] border border-[var(--line)] bg-[var(--surface)] p-6 shadow-[var(--shadow-1)] space-y-5">
+                  <div
+                    className="p-4 rounded-2xl border-l-4 text-[15px] leading-relaxed text-[var(--text)]"
+                    style={{ background: 'var(--bg-soft)', borderLeftColor: 'var(--zone-deep)' }}
+                  >
+                    <MathText text={curLesson.plain_summary} glossary={glossary} />
+                  </div>
+
+                  <div>
+                    <h3 className="text-sm font-bold text-[var(--text)] mb-3 flex items-center gap-2">
+                      <Sparkles className="w-4 h-4" style={{ color: 'var(--zone-deep)' }} />
+                      双语核心得分点（点击彩色术语胶囊可查英汉释义）
+                    </h3>
+                    <ul className="space-y-2.5 text-sm text-[var(--text-secondary)]">
+                      {curLesson.bilingual_key_points.map((pt, i) => (
+                        <li
+                          key={i}
+                          className="flex items-start gap-2.5 p-3 rounded-xl bg-[var(--bg-soft)] border border-[var(--line)]"
+                        >
+                          <span
+                            className="w-5 h-5 rounded-full text-[11px] font-mono font-bold flex items-center justify-center shrink-0 mt-0.5"
+                            style={{ background: 'var(--zone-tint)', color: 'var(--zone-deep)' }}
+                          >
+                            {i + 1}
+                          </span>
+                          <div className="leading-relaxed">
+                            <MathText text={pt} glossary={glossary} />
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+
+                  {curLesson.confusable_pairs.length > 0 && (
+                    <div>
+                      <h3 className="text-sm font-bold text-[var(--text)] mb-3">易混概念对比（防丢分）</h3>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        {curLesson.confusable_pairs.map((cp, i) => (
+                          <div
+                            key={i}
+                            className="p-4 rounded-2xl border"
+                            style={{ background: 'var(--dio-amber-tint)', borderColor: 'var(--line)' }}
+                          >
+                            <div className="text-xs font-bold mb-1.5" style={{ color: 'var(--dio-amber-deep)' }}>
+                              <MathText text={cp.a} glossary={glossary} /> <span className="mx-1">vs</span>{' '}
+                              <MathText text={cp.b} glossary={glossary} />
+                            </div>
+                            <div className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                              <MathText text={cp.diff} glossary={glossary} />
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {curLesson.source_refs.length > 0 && (
+                    <div className="pt-3 border-t border-[var(--line)] text-xs text-[var(--text-muted)]">
+                      <strong className="text-[var(--text-secondary)]">当期讲义溯源：</strong>
+                      {curLesson.source_refs.join(' · ')}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Section 2: Interactive Visualizers + HD Slide Deck */}
+            {section === 'visuals' && (
+              <div className="space-y-5 animate-rise">
+                {curLesson.interactive_widget_id && (
+                  <div className="rounded-[22px] border border-[var(--line)] bg-[var(--surface)] p-5 shadow-[var(--shadow-1)]">
+                    <VisualizerHost widgetId={curLesson.interactive_widget_id} />
+                  </div>
+                )}
+
+                <div className="rounded-[22px] border border-[var(--line)] bg-[var(--surface)] p-6 shadow-[var(--shadow-1)]">
+                  <div className="flex items-center justify-between mb-4">
+                    <h3 className="text-sm font-bold text-[var(--text)] flex items-center gap-2">
+                      <ImageIcon className="w-4 h-4" style={{ color: 'var(--zone-deep)' }} />
+                      当期高清课件核心图解（{topicSlides.length} 张 · 点击全屏放大）
+                    </h3>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    {topicSlides.map((sl, idx) => (
+                      <button
+                        key={sl.id}
+                        type="button"
+                        onClick={() => setLightboxIdx(idx)}
+                        className="group text-left rounded-2xl border border-[var(--line)] bg-[var(--bg-soft)] overflow-hidden hover:border-[var(--zone-deep)] transition-all cursor-pointer shadow-[var(--shadow-1)] hover:shadow-[var(--shadow-2)]"
+                      >
+                        <div className="aspect-video bg-[var(--bg-alt)] overflow-hidden">
+                          <img
+                            src={sl.url}
+                            alt={sl.caption}
+                            className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                            loading="lazy"
+                          />
+                        </div>
+                        <div className="p-3">
+                          <div className="text-xs font-semibold text-[var(--text)] line-clamp-1">{sl.caption}</div>
+                          <div className="text-[11px] text-[var(--text-muted)] line-clamp-2 mt-1">
+                            {sl.ocr_snippet || `${sl.source_lecture} · P${sl.source_page}`}
+                          </div>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Section 3: Exam Template & Worked Example */}
+            {section === 'template' && (
+              <div className="space-y-5 animate-rise">
+                <div className="rounded-[22px] border border-[var(--line)] bg-[var(--surface)] p-6 shadow-[var(--shadow-1)] space-y-5">
+                  <div
+                    className="p-4 rounded-2xl border"
+                    style={{ background: 'var(--dio-mint-tint)', borderColor: 'var(--dio-mint-deep)' }}
+                  >
+                    <div className="text-xs font-bold mb-1.5" style={{ color: 'var(--dio-mint-deep)' }}>
+                      考场万能答题骨架
+                    </div>
+                    <div className="text-sm text-[var(--text)] leading-relaxed">
+                      <MathText text={curLesson.exam_template} glossary={glossary} />
+                    </div>
+                  </div>
+
+                  <div className="p-5 rounded-2xl border border-[var(--line)] bg-[var(--bg-soft)] space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-[var(--text)]">经典母题拆解</span>
+                      <span className="text-xs text-[var(--text-muted)]">{curLesson.worked_example.source}</span>
+                    </div>
+                    <div className="text-sm font-medium text-[var(--text)] leading-relaxed">
+                      <MathText text={curLesson.worked_example.prompt} glossary={glossary} />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowWorkedAns((v) => !v)}
+                      className="dh-btn dh-btn-secondary !min-h-[34px] !px-4 !text-xs"
+                    >
+                      {showWorkedAns ? '收起采分点解析' : '展开逐条采分点与标准答案'}
+                    </button>
+
+                    {showWorkedAns && (
+                      <div className="pt-3 border-t border-[var(--line)] space-y-2.5 text-xs animate-rise">
+                        <div className="text-[var(--text-secondary)] space-y-1.5">
+                          <strong className="text-[var(--text)]">拆解步骤：</strong>
+                          {curLesson.worked_example.analysis_steps.map((st, idx) => (
+                            <div key={idx} className="leading-relaxed">
+                              <MathText text={st} glossary={glossary} />
+                            </div>
+                          ))}
+                        </div>
+                        <div className="p-3 rounded-xl bg-[var(--surface)] border border-[var(--line)] text-[var(--text)] leading-relaxed">
+                          <strong>参考答案：</strong>
+                          <MathText text={curLesson.worked_example.reference_answer} glossary={glossary} />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Section 4: Unit Variant Practice */}
+            {section === 'practice' && (
+              <div className="space-y-4 animate-rise">
+                {curQuestion ? (
+                  <QuestionRunner
+                    question={curQuestion}
+                    glossary={glossary}
+                    mode="learn"
+                    onCompleted={onRefresh}
+                    onNext={loadNext}
+                    onSwitchQuestion={(q) => setCurQuestion(q)}
+                    onOpenLesson={(c, t) => {
+                      onSelect(c as CourseName, t);
+                      setSection('core');
+                    }}
+                  />
+                ) : (
+                  <div className="rounded-[22px] border border-[var(--line)] bg-[var(--surface)] p-10 text-center text-sm text-[var(--text-muted)]">
+                    当前单元暂无非盲测训练题，或已全部完成！可前往「仿真模考」检验盲测卷。
+                  </div>
+                )}
+              </div>
+            )}
+          </>
+        ) : (
+          <div className="rounded-[22px] border border-[var(--line)] bg-[var(--surface)] p-10 text-center text-sm text-[var(--text-muted)]">
+            加载微课中...
+          </div>
+        )}
+      </div>
+
+      {/* HD Slide Lightbox */}
+      {lightboxIdx !== null && topicSlides[lightboxIdx] && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setLightboxIdx(null)}
+        >
+          <div
+            className="max-w-5xl w-full rounded-[22px] bg-[var(--surface)] border border-[var(--line)] overflow-hidden shadow-[var(--shadow-3)] animate-rise"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-5 py-3 border-b border-[var(--line)]">
+              <div className="text-xs font-semibold text-[var(--text)]">
+                {topicSlides[lightboxIdx].caption} ({lightboxIdx + 1}/{topicSlides.length})
+              </div>
+              <button
+                type="button"
+                onClick={() => setLightboxIdx(null)}
+                className="p-1.5 rounded-full hover:bg-[var(--bg-alt)] text-[var(--text-muted)] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="relative bg-black flex items-center justify-center max-h-[72vh]">
+              <img
+                src={topicSlides[lightboxIdx].url}
+                alt={topicSlides[lightboxIdx].caption}
+                className="max-h-[72vh] w-auto object-contain"
+              />
+              {topicSlides.length > 1 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setLightboxIdx((lightboxIdx - 1 + topicSlides.length) % topicSlides.length)}
+                    className="absolute left-3 p-2.5 rounded-full bg-black/60 text-white hover:bg-black/80 cursor-pointer"
+                  >
+                    <ChevronLeft className="w-5 h-5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLightboxIdx((lightboxIdx + 1) % topicSlides.length)}
+                    className="absolute right-3 p-2.5 rounded-full bg-black/60 text-white hover:bg-black/80 cursor-pointer"
+                  >
+                    <ChevronRight className="w-5 h-5" />
+                  </button>
+                </>
+              )}
+            </div>
+            <div className="p-4 text-xs text-[var(--text-secondary)]">
+              <strong>讲义定位：</strong>
+              {topicSlides[lightboxIdx].source_lecture} P{topicSlides[lightboxIdx].source_page} ·{' '}
+              {topicSlides[lightboxIdx].ocr_snippet}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

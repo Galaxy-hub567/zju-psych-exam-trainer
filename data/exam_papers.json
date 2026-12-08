@@ -1,0 +1,226 @@
+[
+  {
+    "id": "exam-cog-past",
+    "course": "认知心理学",
+    "kind": "past",
+    "title": "《认知心理学》历年结构仿真闭卷（6选5 / 4选3 / 4选3）",
+    "duration_minutes": 120,
+    "sections": [
+      {
+        "name": "一、名词/概念解释（6 选 5，严禁全做）",
+        "required_count": 5,
+        "points_each": 5,
+        "question_ids": [
+          "cog-002",
+          "cog-010",
+          "cog-018",
+          "cog-026",
+          "cog-030",
+          "cog-031"
+        ]
+      },
+      {
+        "name": "二、简答题（4 选 3，严禁全做）",
+        "required_count": 3,
+        "points_each": 10,
+        "question_ids": [
+          "cog-006",
+          "cog-007",
+          "cog-014",
+          "cog-015"
+        ]
+      },
+      {
+        "name": "三、问答题 / 实验设计（4 选 3，严禁全做）",
+        "required_count": 3,
+        "points_each": 15,
+        "question_ids": [
+          "cog-016",
+          "cog-022",
+          "cog-023",
+          "cog-024"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "exam-cog-blind",
+    "course": "认知心理学",
+    "kind": "blind",
+    "title": "《认知心理学》15% 独立盲测摸底卷（考前真实估分）",
+    "duration_minutes": 60,
+    "sections": [
+      {
+        "name": "盲测独立新题全集（日常练习未曾曝光）",
+        "required_count": 14,
+        "points_each": 7.1,
+        "question_ids": [
+          "cog-005",
+          "cog-008",
+          "cog-013",
+          "cog-021",
+          "cog-029",
+          "cog-036",
+          "cog-043",
+          "cog-050",
+          "cog-054",
+          "cog-059",
+          "cog-068",
+          "cog-077",
+          "cog-081",
+          "cog-086"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "exam-dev-past",
+    "course": "发展心理学",
+    "kind": "past",
+    "title": "《发展心理学》秋冬回忆结构仿真卷（客观 + 名解 + 简答）",
+    "duration_minutes": 120,
+    "sections": [
+      {
+        "name": "一、客观题（单选 / 判断 / 填空）",
+        "required_count": 20,
+        "points_each": 3.5,
+        "question_ids": [
+          "dev-001",
+          "dev-002",
+          "dev-003",
+          "dev-004",
+          "dev-005",
+          "dev-009",
+          "dev-010",
+          "dev-011",
+          "dev-012",
+          "dev-013",
+          "dev-016",
+          "dev-017",
+          "dev-018",
+          "dev-019",
+          "dev-020",
+          "dev-023",
+          "dev-024",
+          "dev-025",
+          "dev-026",
+          "dev-027"
+        ]
+      },
+      {
+        "name": "二、名词解释与简答题",
+        "required_count": 6,
+        "points_each": 5,
+        "question_ids": [
+          "dev-006",
+          "dev-007",
+          "dev-014",
+          "dev-021",
+          "dev-028",
+          "dev-029"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "exam-dev-blind",
+    "course": "发展心理学",
+    "kind": "blind",
+    "title": "《发展心理学》15% 独立盲测摸底卷（考前真实估分）",
+    "duration_minutes": 60,
+    "sections": [
+      {
+        "name": "盲测独立新题全集（日常练习未曾曝光）",
+        "required_count": 12,
+        "points_each": 8.3,
+        "question_ids": [
+          "dev-008",
+          "dev-015",
+          "dev-022",
+          "dev-030",
+          "dev-038",
+          "dev-045",
+          "dev-053",
+          "dev-061",
+          "dev-068",
+          "dev-076",
+          "dev-083",
+          "dev-090"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "exam-mea-past",
+    "course": "心理测量",
+    "kind": "past",
+    "title": "《心理测量》综合闭卷仿真卷（概念 + 公式连算 + 材料论述）",
+    "duration_minutes": 120,
+    "sections": [
+      {
+        "name": "一、概念与辨析客观题",
+        "required_count": 14,
+        "points_each": 3,
+        "question_ids": [
+          "mea-001",
+          "mea-002",
+          "mea-003",
+          "mea-004",
+          "mea-009",
+          "mea-010",
+          "mea-011",
+          "mea-012",
+          "mea-016",
+          "mea-017",
+          "mea-018",
+          "mea-019",
+          "mea-023",
+          "mea-024"
+        ]
+      },
+      {
+        "name": "二、公式计算与材料分析大题",
+        "required_count": 6,
+        "points_each": 10,
+        "question_ids": [
+          "mea-006",
+          "mea-007",
+          "mea-008",
+          "mea-014",
+          "mea-015",
+          "mea-021"
+        ]
+      }
+    ]
+  },
+  {
+    "id": "exam-mea-blind",
+    "course": "心理测量",
+    "kind": "blind",
+    "title": "《心理测量》15% 独立盲测摸底卷（考前真实估分）",
+    "duration_minutes": 60,
+    "sections": [
+      {
+        "name": "盲测独立新题全集（日常练习未曾曝光）",
+        "required_count": 14,
+        "points_each": 7.1,
+        "question_ids": [
+          "mea-005",
+          "mea-013",
+          "mea-020",
+          "mea-027",
+          "mea-034",
+          "mea-042",
+          "mea-045",
+          "mea-050",
+          "mea-059",
+          "mea-063",
+          "mea-068",
+          "mea-076",
+          "mea-081",
+          "mea-086"
+        ]
+      }
+    ]
+  }
+]

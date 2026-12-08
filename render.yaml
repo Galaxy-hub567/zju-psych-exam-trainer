@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: zju-psych-exam-trainer
+    runtime: python
+    plan: free
+    buildCommand: python scripts/audit_bank.py
+    startCommand: python app.py
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.9
+      - key: PYTHONUTF8
+        value: "1"

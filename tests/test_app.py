@@ -1,0 +1,324 @@
+import gc
+import http.client
+import json
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+import app as trainer_app  # noqa: E402
+
+SECRET_KEYS = {"answer_index", "reference_answer", "rubric", "explanation", "accepted_synonyms", "calc_steps"}
+
+
+class TrainerBackendTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmpdir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.db_path = Path(self.tmpdir.name) / "test_trainer.db"
+        self.srv = trainer_app.create_server(host="127.0.0.1", port=0, db_path=self.db_path)
+        self.port = self.srv.server_address[1]
+        self.base_url = f"http://127.0.0.1:{self.port}"
+        self.thread = threading.Thread(target=self.srv.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self) -> None:
+        if getattr(self, "srv", None) is not None:
+            self.srv.shutdown()
+            self.srv.server_close()
+        gc.collect()
+        self.tmpdir.cleanup()
+
+    def _req(self, method: str, path: str, body: dict | str | None = None, headers: dict | None = None):
+        url = f"{self.base_url}{path}"
+        data = None
+        req_headers = dict(headers or {})
+        if body is not None:
+            if isinstance(body, str):
+                data = body.encode("utf-8")
+            else:
+                data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+            req_headers.setdefault("Content-Type", "application/json")
+        req = urllib.request.Request(url, data=data, method=method, headers=req_headers)
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                raw = resp.read().decode("utf-8")
+                return resp.status, json.loads(raw)
+        except urllib.error.HTTPError as exc:
+            raw = exc.read().decode("utf-8")
+            try:
+                parsed = json.loads(raw)
+            except Exception:
+                parsed = {"raw": raw}
+            return exc.code, parsed
+
+    def _assert_no_secrets(self, q_dict: dict) -> None:
+        for k in SECRET_KEYS:
+            self.assertNotIn(k, q_dict, f"Secret field '{k}' leaked in {q_dict.get('id')}")
+
+    def test_01_no_answer_leakage_and_blind_isolation(self) -> None:
+        # Check /api/next-question across courses
+        for course in ("认知心理学", "发展心理学", "心理测量"):
+            qs = urllib.parse.urlencode({"course": course, "mode": "practice"})
+            status, data = self._req("GET", f"/api/next-question?{qs}")
+            self.assertEqual(status, 200)
+            q = data["question"]
+            self.assertIsNotNone(q)
+            self._assert_no_secrets(q)
+            self.assertFalse(q.get("blind_test", False))
+
+        # Check /api/variant
+        qs = urllib.parse.urlencode({"course": "认知心理学", "topic": "注意力模型", "exclude_id": "none"})
+        status, data = self._req("GET", f"/api/variant?{qs}")
+        self.assertEqual(status, 200)
+        if data["question"]:
+            self._assert_no_secrets(data["question"])
+            self.assertFalse(data["question"].get("blind_test", False))
+
+        # Check /api/exam-paper past & blind
+        for kind in ("past", "blind"):
+            qs = urllib.parse.urlencode({"course": "认知心理学", "kind": kind})
+            status, paper = self._req("GET", f"/api/exam-paper?{qs}")
+            self.assertEqual(status, 200)
+            total_q = 0
+            for sec in paper["sections"]:
+                for q in sec["questions"]:
+                    total_q += 1
+                    self._assert_no_secrets(q)
+                    if kind == "blind":
+                        self.assertTrue(q.get("blind_test", False))
+            self.assertGreater(total_q, 0)
+
+        # Ensure blind_test questions are never returned by /api/next-question even across 40 draws
+        for _ in range(40):
+            status, data = self._req("GET", "/api/next-question?mode=practice")
+            self.assertEqual(status, 200)
+            if data["question"]:
+                self.assertFalse(data["question"].get("blind_test", False))
+
+    def test_02_objective_wrong_queue_and_history(self) -> None:
+        # Pick a choice question from exported bank to know wrong vs right index
+        _, bank = self._req("GET", "/api/admin/export")
+        choice_q = next(q for q in bank["questions"] if q["type"] == "choice" and not q.get("blind_test"))
+        qid = choice_q["id"]
+        correct_idx = choice_q["answer_index"]
+        wrong_idx = (correct_idx + 1) % len(choice_q["options"])
+
+        # Submit wrong answer
+        status, res = self._req("POST", "/api/submit", {"question_id": qid, "answer": wrong_idx, "mode": "practice"})
+        self.assertEqual(status, 200)
+        self.assertFalse(res["is_correct"])
+
+        # Appears in wrong queue
+        status, wq = self._req("GET", "/api/wrong-queue")
+        self.assertEqual(status, 200)
+        self.assertIn(qid, [item["question_id"] for item in wq["items"]])
+
+        # Re-answer correctly in review mode -> dequeued
+        status, res2 = self._req("POST", "/api/submit", {"question_id": qid, "answer": correct_idx, "mode": "review"})
+        self.assertEqual(status, 200)
+        self.assertTrue(res2["is_correct"])
+
+        status, wq2 = self._req("GET", "/api/wrong-queue")
+        self.assertEqual(status, 200)
+        self.assertNotIn(qid, [item["question_id"] for item in wq2["items"]])
+
+        # Overview preserves first_total & retest_total history
+        status, ov = self._req("GET", "/api/overview")
+        self.assertEqual(status, 200)
+        cstat = next(c for c in ov["courses"] if c["course"] == choice_q["course"])
+        self.assertGreaterEqual(cstat["first_total"], 1)
+        self.assertGreaterEqual(cstat["retest_total"], 1)
+
+    def test_03_subjective_self_grade(self) -> None:
+        _, bank = self._req("GET", "/api/admin/export")
+        short_q = next(
+            q for q in bank["questions"] if q["type"] == "short" and len(q.get("rubric") or []) >= 2 and not q.get("blind_test")
+        )
+        qid = short_q["id"]
+
+        status, sub = self._req("POST", "/api/submit", {"question_id": qid, "answer": "部分作答", "mode": "practice"})
+        self.assertEqual(status, 200)
+        self.assertTrue(sub["needs_self_grade"])
+        self.assertEqual(sub["reference_answer"], short_q["reference_answer"])
+        self.assertEqual(sub["rubric"], short_q["rubric"])
+
+        # Partial check -> not correct -> enters wrong queue
+        status, sg1 = self._req(
+            "POST",
+            "/api/self-grade",
+            {"question_id": qid, "checked_indices": [0], "mode": "practice", "user_answer": "部分作答"},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(sg1["score"], 1)
+        self.assertEqual(sg1["max_score"], len(short_q["rubric"]))
+        self.assertFalse(sg1["is_correct"])
+
+        _, wq = self._req("GET", "/api/wrong-queue")
+        self.assertIn(qid, [item["question_id"] for item in wq["items"]])
+
+        # Full check -> correct -> cleared from wrong queue
+        all_idx = list(range(len(short_q["rubric"])))
+        status, sg2 = self._req(
+            "POST",
+            "/api/self-grade",
+            {"question_id": qid, "checked_indices": all_idx, "mode": "review", "user_answer": "完整作答"},
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(sg2["is_correct"])
+
+        _, wq2 = self._req("GET", "/api/wrong-queue")
+        self.assertNotIn(qid, [item["question_id"] for item in wq2["items"]])
+
+    def test_04_next_day_mastery_rule(self) -> None:
+        _, bank = self._req("GET", "/api/admin/export")
+        by_topic: dict[str, list[dict]] = {}
+        for q in bank["questions"]:
+            if q["course"] == "认知心理学" and q["type"] in ("choice", "judge") and not q.get("blind_test"):
+                by_topic.setdefault(q["topic"], []).append(q)
+        topic, qs = next((t, lst) for t, lst in by_topic.items() if len(lst) >= 2)
+        q1, q2 = qs[0], qs[1]
+
+        # Day 1: answer 2 distinct questions correctly -> still 'practicing'
+        _, r1 = self._req(
+            "POST",
+            "/api/submit",
+            {"question_id": q1["id"], "answer": q1["answer_index"], "mode": "practice", "simulated_day": "2099-01-01"},
+        )
+        self.assertEqual(r1["mastery_status"], "practicing")
+
+        _, r2 = self._req(
+            "POST",
+            "/api/submit",
+            {"question_id": q2["id"], "answer": q2["answer_index"], "mode": "practice", "simulated_day": "2099-01-01"},
+        )
+        self.assertEqual(r2["mastery_status"], "practicing")
+
+        # Day 2: retest distinct question -> becomes 'mastered'
+        _, r3 = self._req(
+            "POST",
+            "/api/submit",
+            {"question_id": q2["id"], "answer": q2["answer_index"], "mode": "review", "simulated_day": "2099-01-02"},
+        )
+        self.assertEqual(r3["mastery_status"], "mastered")
+
+    def test_05_import_idempotency_conflict_rollback_and_snapshots(self) -> None:
+        new_q = {
+            "id": "unit-test-import-001",
+            "course": "心理测量",
+            "topic": "信度与测量标准误",
+            "type": "choice",
+            "difficulty": "basic",
+            "prompt": "单元测试新增题：当测量信度提高时，测量标准误如何变化？",
+            "options": ["增大", "减小", "不变", "先增后减"],
+            "answer_index": 1,
+            "explanation": "SEM = SD * sqrt(1 - r_xx)，信度越高，SEM 越小。",
+            "source": {"kind": "依据教材或课件自编", "reference": "测试校验"},
+        }
+
+        # 1. Valid import -> added=1
+        status, res = self._req("POST", "/api/admin/import", {"schema_version": 1, "questions": [new_q]})
+        self.assertEqual(status, 200)
+        self.assertEqual(res["added"], 1)
+
+        # 2. Identical re-import -> duplicate=1
+        status, res2 = self._req("POST", "/api/admin/import", {"schema_version": 1, "questions": [new_q]})
+        self.assertEqual(status, 200)
+        self.assertEqual(res2["duplicate"], 1)
+        self.assertEqual(res2["added"], 0)
+
+        # 3. Same ID with modified prompt -> conflict=1, original preserved
+        mod_q = dict(new_q, prompt="修改后的冲突题干")
+        status, res3 = self._req("POST", "/api/admin/import", {"schema_version": 1, "questions": [mod_q]})
+        self.assertEqual(status, 200)
+        self.assertEqual(res3["conflict"], 1)
+        self.assertIn("unit-test-import-001", res3["conflict_ids"])
+
+        # 4. Batch with 1 valid + 1 invalid -> 400 and full rollback
+        batch_q = dict(new_q, id="unit-test-import-002", prompt="不应被提交的题目")
+        bad_q = {"id": "unit-test-bad", "course": "心理测量", "type": "choice"}  # missing fields
+        status, err = self._req("POST", "/api/admin/import", {"schema_version": 1, "questions": [batch_q, bad_q]})
+        self.assertEqual(status, 400)
+
+        _, exported = self._req("GET", "/api/admin/export")
+        ids = {q["id"] for q in exported["questions"]}
+        self.assertIn("unit-test-import-001", ids)
+        self.assertNotIn("unit-test-import-002", ids)
+
+        # 5. Snapshot rollback restores earlier count
+        status, snaps = self._req("GET", "/api/admin/snapshots")
+        self.assertEqual(status, 200)
+        self.assertGreaterEqual(len(snaps), 2)
+        earliest_snap = snaps[-1]
+        status, rb = self._req("POST", "/api/admin/rollback", {"snapshot_id": earliest_snap["id"]})
+        self.assertEqual(status, 200)
+        self.assertEqual(rb["question_count"], earliest_snap["question_count"])
+
+        _, exported_after = self._req("GET", "/api/admin/export")
+        ids_after = {q["id"] for q in exported_after["questions"]}
+        self.assertNotIn("unit-test-import-001", ids_after)
+
+    def test_06_persistence_across_restart(self) -> None:
+        status, res = self._req("POST", "/api/plan/toggle", {"day_num": 3, "slot_idx": 1, "done": True})
+        self.assertEqual(status, 200)
+        status, res2 = self._req("POST", "/api/glossary/mark", {"id": "cog-01", "mastery_state": "known"})
+        self.assertEqual(status, 200)
+
+        # Restart server on same SQLite DB
+        self.srv.shutdown()
+        self.srv.server_close()
+        self.srv = trainer_app.create_server(host="127.0.0.1", port=0, db_path=self.db_path)
+        self.port = self.srv.server_address[1]
+        self.base_url = f"http://127.0.0.1:{self.port}"
+        self.thread = threading.Thread(target=self.srv.serve_forever, daemon=True)
+        self.thread.start()
+
+        _, ov = self._req("GET", "/api/overview")
+        found_plan = any(p["day_num"] == 3 and p["slot_idx"] == 1 and p["done"] for p in ov["plan_progress"])
+        self.assertTrue(found_plan)
+
+        _, gl = self._req("GET", "/api/glossary")
+        term = next((t for t in gl if t["id"] == "cog-01"), None)
+        if term:
+            self.assertEqual(term["mastery_state"], "known")
+
+    def test_07_security_origin_and_body_limit(self) -> None:
+        # Cross-origin POST -> 403
+        status, err = self._req(
+            "POST",
+            "/api/plan/toggle",
+            {"day_num": 1, "slot_idx": 0, "done": True},
+            headers={"Origin": "http://evil.example"},
+        )
+        self.assertEqual(status, 403)
+
+        # Oversized body (> 5MB) -> 413
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        conn.putrequest("POST", "/api/admin/import")
+        conn.putheader("Content-Type", "application/json")
+        conn.putheader("Content-Length", str(5 * 1024 * 1024 + 1024))
+        conn.endheaders()
+        resp = conn.getresponse()
+        self.assertEqual(resp.status, 413)
+        conn.close()
+
+    def test_08_health_and_progress_sync(self) -> None:
+        status, health = self._req("GET", "/api/health")
+        self.assertEqual(status, 200)
+        self.assertEqual(health["status"], "ok")
+        self.assertGreaterEqual(health["questions"], 270)
+
+        self._req("POST", "/api/plan/toggle", {"day_num": 2, "slot_idx": 0, "done": True})
+        status, exp = self._req("GET", "/api/progress/export")
+        self.assertEqual(status, 200)
+        self.assertTrue(any(p["day_num"] == 2 and p["slot_idx"] == 0 and p["done"] for p in exp["plan_progress"]))
+
+
+if __name__ == "__main__":
+    unittest.main()
