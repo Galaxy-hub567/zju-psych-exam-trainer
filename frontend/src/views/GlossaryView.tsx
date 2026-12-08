@@ -63,6 +63,16 @@ export const GlossaryView: React.FC<GlossaryViewProps> = ({ glossary, onRefresh 
     }
   };
 
+  const handleSrsFlashcard = async (id: string, rating: 1 | 2 | 3 | 4, label: string) => {
+    await api.reviewSrs('glossary', id, rating);
+    toast(`SM-2 已排期：${label}`, 'ok');
+    onRefresh();
+    if (filtered.length > 0) {
+      setFlipped(false);
+      setCardIdx((i) => (i + 1) % filtered.length);
+    }
+  };
+
   useEffect(() => {
     if (mode !== 'flashcard' || !currentCard) return;
     const onKey = (e: KeyboardEvent) => {
@@ -72,9 +82,13 @@ export const GlossaryView: React.FC<GlossaryViewProps> = ({ glossary, onRefresh 
         e.preventDefault();
         setFlipped((f) => !f);
       } else if (e.key === '1') {
-        handleMark(currentCard.id, 'learning', true);
+        handleSrsFlashcard(currentCard.id, 1, '重来 10m');
       } else if (e.key === '2') {
-        handleMark(currentCard.id, 'known', true);
+        handleSrsFlashcard(currentCard.id, 2, '模糊 1天');
+      } else if (e.key === '3') {
+        handleSrsFlashcard(currentCard.id, 3, '熟练 3天');
+      } else if (e.key === '4') {
+        handleSrsFlashcard(currentCard.id, 4, '秒杀 7天');
       }
     };
     window.addEventListener('keydown', onKey);
@@ -333,26 +347,42 @@ export const GlossaryView: React.FC<GlossaryViewProps> = ({ glossary, onRefresh 
                 <button
                   type="button"
                   onClick={() => setFlipped((f) => !f)}
-                  className="dh-btn dh-btn-secondary !min-h-[40px]"
+                  className="dh-btn dh-btn-secondary !min-h-[38px] !px-4 !text-xs"
                 >
-                  <RotateCw className="w-4 h-4" /> 翻面 (Space)
+                  <RotateCw className="w-3.5 h-3.5" /> 翻面 (Space)
                 </button>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => handleMark(currentCard.id, 'learning', true)}
-                    className="dh-btn !min-h-[40px]"
-                    style={{ background: 'var(--dio-amber-tint)', color: 'var(--dio-amber-deep)', borderColor: 'var(--dio-amber-deep)' }}
+                    onClick={() => handleSrsFlashcard(currentCard.id, 1, '重来 10m')}
+                    className="dh-btn !min-h-[38px] !px-3.5 !text-xs"
+                    style={{ background: 'var(--dio-coral-tint)', color: 'var(--dio-coral-deep)', borderColor: 'var(--dio-coral-deep)' }}
                   >
-                    还需巩固 (1) → 下一张
+                    重来 10m (1)
                   </button>
                   <button
                     type="button"
-                    onClick={() => handleMark(currentCard.id, 'known', true)}
-                    className="dh-btn !min-h-[40px]"
+                    onClick={() => handleSrsFlashcard(currentCard.id, 2, '模糊 1天')}
+                    className="dh-btn !min-h-[38px] !px-3.5 !text-xs"
+                    style={{ background: 'var(--dio-amber-tint)', color: 'var(--dio-amber-deep)', borderColor: 'var(--dio-amber-deep)' }}
+                  >
+                    模糊 1天 (2)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSrsFlashcard(currentCard.id, 3, '熟练 3天')}
+                    className="dh-btn !min-h-[38px] !px-3.5 !text-xs"
+                    style={{ background: 'var(--dio-sky-tint)', color: 'var(--dio-sky-deep)', borderColor: 'var(--dio-sky-deep)' }}
+                  >
+                    熟练 3天 (3)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSrsFlashcard(currentCard.id, 4, '秒杀 7天')}
+                    className="dh-btn !min-h-[38px] !px-3.5 !text-xs"
                     style={{ background: 'var(--dio-mint-deep)', color: 'var(--dio-white)' }}
                   >
-                    <Check className="w-4 h-4" /> 秒认识 (2) → 下一张
+                    <Check className="w-3.5 h-3.5" /> 秒杀 7天 (4)
                   </button>
                 </div>
               </div>

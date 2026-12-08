@@ -1,4 +1,39 @@
-import type { ExamPaper, GlossaryTerm, MicroLesson, OverviewData, PastExamsPayload, Question, SlideItem, SnapshotItem, SubmitResult } from './types';
+import type {
+  AiGradeResult,
+  AiStatus,
+  CheatSheetsData,
+  ExamPaper,
+  GlossaryTerm,
+  MicroLesson,
+  OverviewData,
+  PastExamsPayload,
+  Question,
+  SlideItem,
+  SnapshotItem,
+  SrsDueData,
+  StarredItem,
+  SubmitResult,
+} from './types';
+
+export function getStoredAiPrefs(): { apiKey: string; model: string; baseUrl: string } {
+  try {
+    return {
+      apiKey: localStorage.getItem('psystudio.gemini_key') || '',
+      model: localStorage.getItem('psystudio.gemini_model') || 'gemini-3.8-flash',
+      baseUrl: localStorage.getItem('psystudio.gemini_base_url') || '',
+    };
+  } catch {
+    return { apiKey: '', model: 'gemini-3.8-flash', baseUrl: '' };
+  }
+}
+
+function aiHeaders(): Record<string, string> {
+  const { apiKey, baseUrl } = getStoredAiPrefs();
+  const h: Record<string, string> = {};
+  if (apiKey.trim()) h['X-Gemini-Api-Key'] = apiKey.trim();
+  if (baseUrl.trim()) h['X-Gemini-Base-Url'] = baseUrl.trim();
+  return h;
+}
 
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
@@ -16,8 +51,49 @@ export const api = {
   getOverview: () => req<OverviewData>('/api/overview'),
   getMicroLessons: () => req<MicroLesson[]>('/api/micro-lessons'),
   getPastExams: () => req<PastExamsPayload>('/api/past-exams'),
+  getCheatsheets: () => req<CheatSheetsData>('/api/cheatsheets'),
   getGlossary: () => req<GlossaryTerm[]>('/api/glossary'),
   getSlides: () => req<SlideItem[]>('/api/slides'),
+  getSrsDue: () => req<SrsDueData>('/api/srs/due'),
+  reviewSrs: (item_type: 'question' | 'glossary', item_id: string, rating: 1 | 2 | 3 | 4) =>
+    req<{ interval_days: number; due_at: string }>('/api/srs/review', {
+      method: 'POST',
+      body: JSON.stringify({ item_type, item_id, rating }),
+    }),
+  getStars: () => req<StarredItem[]>('/api/stars'),
+  toggleStar: (payload: { item_type: string; item_id: string; course: string; title: string; snippet?: string }) =>
+    req<{ starred: boolean }>('/api/star/toggle', { method: 'POST', body: JSON.stringify(payload) }),
+  exportProgress: () => req<Record<string, unknown>>('/api/progress/export'),
+  restoreProgress: (bundle: Record<string, unknown>) =>
+    req<{ ok: boolean }>('/api/progress/restore', { method: 'POST', body: JSON.stringify(bundle) }),
+  syncPush: (code?: string) =>
+    req<{ ok: boolean; code: string; updated_at: string }>('/api/sync/push', {
+      method: 'POST',
+      body: JSON.stringify({ code: code || '' }),
+    }),
+  syncPull: (code: string) =>
+    req<{ ok: boolean; code: string; updated_at: string; bundle: Record<string, unknown> }>(
+      `/api/sync/pull?code=${encodeURIComponent(code)}`
+    ),
+  getAiStatus: () => req<AiStatus>('/api/ai/status'),
+  aiChat: (payload: { message: string; context?: string; model?: string; previous_interaction_id?: string }) =>
+    req<{ reply: string; interaction_id: string; model: string; key_source: string }>('/api/ai/chat', {
+      method: 'POST',
+      headers: aiHeaders(),
+      body: JSON.stringify({ model: getStoredAiPrefs().model, ...payload }),
+    }),
+  aiGrade: (payload: { question_id: string; user_answer: string; model?: string }) =>
+    req<AiGradeResult>('/api/ai/grade', {
+      method: 'POST',
+      headers: aiHeaders(),
+      body: JSON.stringify({ model: getStoredAiPrefs().model, ...payload }),
+    }),
+  aiGenerateVariant: (payload: { course: string; topic: string; base_prompt?: string; model?: string }) =>
+    req<{ ok: boolean; draft: any }>('/api/ai/generate-variant', {
+      method: 'POST',
+      headers: aiHeaders(),
+      body: JSON.stringify({ model: getStoredAiPrefs().model, ...payload }),
+    }),
   getNextQuestion: (params: { course?: string; topic?: string; mode?: string }) => {
     const q = new URLSearchParams();
     if (params.course) q.set('course', params.course);
@@ -36,7 +112,10 @@ export const api = {
       '/api/self-grade',
       { method: 'POST', body: JSON.stringify(payload) }
     ),
-  getWrongQueue: () => req<{ items: { question_id: string; course: string; topic: string; wrong_count: number; last_wrong_at: string; question: Question }[] }>('/api/wrong-queue'),
+  getWrongQueue: () =>
+    req<{ items: { question_id: string; course: string; topic: string; wrong_count: number; last_wrong_at: string; question: Question }[] }>(
+      '/api/wrong-queue'
+    ),
   togglePlan: (dayNum: number, slotIdx: number, done: boolean) =>
     req<{ ok: boolean }>('/api/plan/toggle', { method: 'POST', body: JSON.stringify({ day_num: dayNum, slot_idx: slotIdx, done }) }),
   markGlossary: (id: string, mastery_state: 'unseen' | 'learning' | 'known') =>

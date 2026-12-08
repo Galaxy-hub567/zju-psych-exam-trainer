@@ -47,6 +47,8 @@ export const LearnView: React.FC<LearnViewProps> = ({
   const [curQuestion, setCurQuestion] = useState<Question | null>(null);
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
   const [showWorkedAns, setShowWorkedAns] = useState(false);
+  const [clozeMode, setClozeMode] = useState(false);
+  const [revealedCloze, setRevealedCloze] = useState<Record<number, boolean>>({});
 
   const courseLessons = lessons.filter((l) => l.course === selectedCourse);
   const curLesson = courseLessons.find((l) => l.topic === selectedTopic) || courseLessons[0];
@@ -60,6 +62,8 @@ export const LearnView: React.FC<LearnViewProps> = ({
   useEffect(() => {
     setShowWorkedAns(false);
     setLightboxIdx(null);
+    setClozeMode(false);
+    setRevealedCloze({});
     if (section === 'practice' && curLesson) {
       loadNext();
     }
@@ -370,15 +374,64 @@ export const LearnView: React.FC<LearnViewProps> = ({
               <div className="space-y-5 animate-rise">
                 <div className="rounded-[22px] border border-[var(--line)] bg-[var(--surface)] p-6 shadow-[var(--shadow-1)] space-y-5">
                   <div
-                    className="p-4 rounded-2xl border"
+                    className="p-4 rounded-2xl border space-y-2.5"
                     style={{ background: 'var(--dio-mint-tint)', borderColor: 'var(--dio-mint-deep)' }}
                   >
-                    <div className="text-xs font-bold mb-1.5" style={{ color: 'var(--dio-mint-deep)' }}>
-                      考场万能答题骨架
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-xs font-bold" style={{ color: 'var(--dio-mint-deep)' }}>
+                        考场万能答题骨架
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setClozeMode((c) => !c);
+                          setRevealedCloze({});
+                        }}
+                        className="px-3 py-1 rounded-full text-[11px] font-semibold cursor-pointer border"
+                        style={
+                          clozeMode
+                            ? { background: 'var(--dio-mint-deep)', borderColor: 'var(--dio-mint-deep)', color: 'var(--dio-white)' }
+                            : { background: 'var(--surface)', borderColor: 'var(--dio-mint-deep)', color: 'var(--dio-mint-deep)' }
+                        }
+                      >
+                        {clozeMode ? '还原完整骨架' : '✍ 关键词挖空默写训练'}
+                      </button>
                     </div>
-                    <div className="text-sm text-[var(--text)] leading-relaxed">
-                      <MathText text={curLesson.exam_template} glossary={glossary} />
-                    </div>
+
+                    {!clozeMode ? (
+                      <div className="text-sm text-[var(--text)] leading-relaxed">
+                        <MathText text={curLesson.exam_template} glossary={glossary} />
+                      </div>
+                    ) : (
+                      <div className="text-sm text-[var(--text)] leading-loose">
+                        {curLesson.exam_template
+                          .split(/(\*\*[^*]+\*\*|[（(][A-Za-z][^）)]{1,28}[）)]|「[^」]{2,16}」)/g)
+                          .map((seg, idx) => {
+                            const isKey =
+                              (seg.startsWith('**') && seg.endsWith('**')) ||
+                              ((seg.startsWith('(') || seg.startsWith('（')) && seg.length > 3) ||
+                              (seg.startsWith('「') && seg.endsWith('」'));
+                            if (!isKey) return <React.Fragment key={idx}>{seg}</React.Fragment>;
+                            const clean = seg.replace(/^\*\*|\*\*$/g, '');
+                            const shown = Boolean(revealedCloze[idx]);
+                            return (
+                              <button
+                                key={idx}
+                                type="button"
+                                onClick={() => setRevealedCloze((r) => ({ ...r, [idx]: !r[idx] }))}
+                                className="inline-flex items-center mx-1 px-2.5 py-0.5 rounded-lg border text-xs font-semibold cursor-pointer transition"
+                                style={
+                                  shown
+                                    ? { background: 'var(--surface)', borderColor: 'var(--dio-mint-deep)', color: 'var(--dio-mint-deep)' }
+                                    : { background: 'var(--dio-amber-tint)', borderColor: 'var(--dio-amber-deep)', color: 'var(--dio-amber-deep)' }
+                                }
+                              >
+                                {shown ? clean : '［ 点击默写核对 ］'}
+                              </button>
+                            );
+                          })}
+                      </div>
+                    )}
                   </div>
 
                   <div className="p-5 rounded-2xl border border-[var(--line)] bg-[var(--bg-soft)] space-y-3">

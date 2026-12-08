@@ -11,3 +11,7 @@ services:
         value: 3.12.9
       - key: PYTHONUTF8
         value: "1"
+      - key: GEMINI_MODEL
+        value: gemini-3.8-flash
+      - key: GEMINI_API_KEY
+        sync: false

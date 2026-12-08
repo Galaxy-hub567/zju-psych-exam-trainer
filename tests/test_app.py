@@ -337,6 +337,78 @@ class TrainerBackendTest(unittest.TestCase):
             self.assertEqual(resp.status, 200)
             self.assertGreater(len(resp.read()), 1000)
 
+    def test_10_srs_stars_sync_cheatsheets_and_ai_endpoints(self) -> None:
+        # 1. Cheatsheets
+        status, cs = self._req("GET", "/api/cheatsheets")
+        self.assertEqual(status, 200)
+        self.assertGreaterEqual(len(cs["formulas"]), 10)
+        self.assertGreaterEqual(len(cs["paradigms"]), 15)
+
+        # 2. SM-2 SRS review & due
+        status, r = self._req("POST", "/api/srs/review", {"item_type": "glossary", "item_id": "cog-01", "rating": 2})
+        self.assertEqual(status, 200)
+        self.assertEqual(r["interval_days"], 1.0)
+        status, due = self._req("GET", "/api/srs/due")
+        self.assertEqual(status, 200)
+        self.assertIn("due_glossary", due)
+
+        # 3. Star toggle & list
+        status, st1 = self._req("POST", "/api/star/toggle", {
+            "item_type": "past_q", "item_id": "cog-008", "course": "认知心理学", "title": "23-24 问答14", "snippet": "测试星标"
+        })
+        self.assertEqual(status, 200)
+        self.assertTrue(st1["starred"])
+        status, stars = self._req("GET", "/api/stars")
+        self.assertEqual(status, 200)
+        self.assertTrue(any(s["item_id"] == "cog-008" for s in stars))
+
+        # 4. Sync push & pull + progress restore
+        status, push = self._req("POST", "/api/sync/push", {"code": "ZJU2026"})
+        self.assertEqual(status, 200)
+        self.assertEqual(push["code"], "ZJU2026")
+        status, pull = self._req("GET", "/api/sync/pull?code=ZJU2026")
+        self.assertEqual(status, 200)
+        self.assertTrue(pull["ok"])
+        status, rst = self._req("POST", "/api/progress/restore", pull["bundle"])
+        self.assertEqual(status, 200)
+        self.assertTrue(rst["ok"])
+
+        # 5. AI status & mocked chat/grade (no real network in unit test)
+        status, st_ai = self._req("GET", "/api/ai/status")
+        self.assertEqual(status, 200)
+        self.assertIn("default_model", st_ai)
+        self.assertNotIn("api_key", json.dumps(st_ai).lower())
+
+        orig_call = trainer_app.ai_client.call_gemini
+        try:
+            trainer_app.ai_client.call_gemini = lambda **kw: {
+                "ok": True,
+                "interaction_id": "int_mock_1",
+                "model": "gemini-3.8-flash",
+                "text": '{"matched_indices": [0], "score": 1, "max_score": 2, "feedback": "命中核心点", "missing_keywords": ["IOR"], "upgrade_sentence": "补充返回抑制"}',
+            }
+            status, chat = self._req(
+                "POST",
+                "/api/ai/chat",
+                {"message": "什么是 IOR？", "context": "认知心理学"},
+                headers={"X-Gemini-Api-Key": "test-fake-key"},
+            )
+            self.assertEqual(status, 200)
+            self.assertEqual(chat["interaction_id"], "int_mock_1")
+
+            _, bank = self._req("GET", "/api/admin/export")
+            sq = next(q for q in bank["questions"] if q["type"] == "short" and len(q.get("rubric") or []) >= 2)
+            status, gr = self._req(
+                "POST",
+                "/api/ai/grade",
+                {"question_id": sq["id"], "user_answer": "我的回答"},
+                headers={"X-Gemini-Api-Key": "test-fake-key"},
+            )
+            self.assertEqual(status, 200)
+            self.assertEqual(gr["matched_indices"], [0])
+        finally:
+            trainer_app.ai_client.call_gemini = orig_call
+
 
 if __name__ == "__main__":
     unittest.main()

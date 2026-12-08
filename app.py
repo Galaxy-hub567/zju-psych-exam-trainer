@@ -9,12 +9,15 @@ import json
 import mimetypes
 import os
 import re
+import secrets
 import sqlite3
 import sys
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
+
+import ai_client
 
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = BASE_DIR / "data"
@@ -171,6 +174,31 @@ class TrainerDB:
                     created_at TEXT NOT NULL,
                     question_count INTEGER NOT NULL,
                     snapshot_json TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS srs_cards (
+                    item_type TEXT NOT NULL,
+                    item_id TEXT NOT NULL,
+                    ease REAL NOT NULL DEFAULT 2.5,
+                    interval_days REAL NOT NULL DEFAULT 0.0,
+                    reps INTEGER NOT NULL DEFAULT 0,
+                    due_at TEXT NOT NULL,
+                    last_rating INTEGER NOT NULL DEFAULT 0,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (item_type, item_id)
+                );
+                CREATE TABLE IF NOT EXISTS starred_items (
+                    item_type TEXT NOT NULL,
+                    item_id TEXT NOT NULL,
+                    course TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    snippet TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY (item_type, item_id)
+                );
+                CREATE TABLE IF NOT EXISTS sync_blobs (
+                    code TEXT PRIMARY KEY,
+                    payload_json TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
                 );
                 """
             )
@@ -658,6 +686,154 @@ class TrainerDB:
                 )
             return 200, {"restored_snapshot_id": snapshot_id, "question_count": len(qs)}
 
+    def review_srs(self, item_type: str, item_id: str, rating: int) -> dict:
+        rating = max(1, min(4, int(rating)))
+        now = dt.datetime.now()
+        now_s = now.isoformat(timespec="seconds")
+        with self.conn() as c:
+            row = c.execute(
+                "SELECT ease, interval_days, reps FROM srs_cards WHERE item_type=? AND item_id=?",
+                (item_type, item_id),
+            ).fetchone()
+            ease = float(row["ease"]) if row else 2.5
+            interval = float(row["interval_days"]) if row else 0.0
+            reps = int(row["reps"]) if row else 0
+
+            if rating == 1:
+                reps = 0
+                interval = 0.007  # ~10 min
+                ease = max(1.3, round(ease - 0.2, 2))
+                due_dt = now + dt.timedelta(minutes=10)
+            elif rating == 2:
+                reps = max(1, reps)
+                interval = 1.0
+                ease = max(1.3, round(ease - 0.15, 2))
+                due_dt = now + dt.timedelta(days=1)
+            elif rating == 3:
+                reps += 1
+                interval = 3.0 if reps <= 1 else round(max(1.0, interval) * ease, 2)
+                due_dt = now + dt.timedelta(days=interval)
+            else:
+                reps += 1
+                interval = 7.0 if reps <= 1 else round(max(2.0, interval) * ease * 1.3, 2)
+                ease = min(3.0, round(ease + 0.1, 2))
+                due_dt = now + dt.timedelta(days=interval)
+
+            due_s = due_dt.isoformat(timespec="seconds")
+            c.execute(
+                """INSERT OR REPLACE INTO srs_cards (item_type, item_id, ease, interval_days, reps, due_at, last_rating, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (item_type, item_id, ease, interval, reps, due_s, rating, now_s),
+            )
+            if item_type == "glossary":
+                new_state = "known" if rating >= 3 else "learning"
+                c.execute("UPDATE glossary SET mastery_state=? WHERE id=?", (new_state, item_id))
+            return {
+                "item_type": item_type,
+                "item_id": item_id,
+                "rating": rating,
+                "ease": ease,
+                "interval_days": interval,
+                "reps": reps,
+                "due_at": due_s,
+            }
+
+    def get_srs_due(self) -> dict:
+        now_s = now_iso()
+        with self.conn() as c:
+            due_rows = c.execute(
+                "SELECT * FROM srs_cards WHERE due_at <= ? ORDER BY due_at ASC LIMIT 40",
+                (now_s,),
+            ).fetchall()
+            due_glossary = []
+            due_questions = []
+            for r in due_rows:
+                if r["item_type"] == "glossary":
+                    grow = c.execute("SELECT payload_json, mastery_state FROM glossary WHERE id=?", (r["item_id"],)).fetchone()
+                    if grow:
+                        g = json.loads(grow["payload_json"])
+                        g["mastery_state"] = grow["mastery_state"]
+                        g["due_at"] = r["due_at"]
+                        g["last_rating"] = r["last_rating"]
+                        due_glossary.append(g)
+                elif r["item_type"] == "question":
+                    qrow = c.execute("SELECT payload_json FROM questions WHERE id=? AND blind_test=0", (r["item_id"],)).fetchone()
+                    if qrow:
+                        q = strip_secrets(json.loads(qrow["payload_json"]))
+                        q["due_at"] = r["due_at"]
+                        due_questions.append(q)
+            # Also include active wrong_queue questions that aren't already listed
+            wq_rows = c.execute(
+                """SELECT q.payload_json FROM wrong_queue w JOIN questions q ON w.question_id=q.id
+                   WHERE q.blind_test=0 ORDER BY w.last_wrong_at DESC LIMIT 10"""
+            ).fetchall()
+            seen_q = {q["id"] for q in due_questions}
+            for wr in wq_rows:
+                q = strip_secrets(json.loads(wr["payload_json"]))
+                if q["id"] not in seen_q:
+                    due_questions.append(q)
+                    seen_q.add(q["id"])
+            # Also include 'learning' glossary terms if SRS due list is small
+            seen_g = {g["id"] for g in due_glossary}
+            if len(due_glossary) < 10:
+                lrows = c.execute("SELECT payload_json, mastery_state FROM glossary WHERE mastery_state='learning' LIMIT 10").fetchall()
+                for lr in lrows:
+                    g = json.loads(lr["payload_json"])
+                    if g["id"] not in seen_g:
+                        g["mastery_state"] = lr["mastery_state"]
+                        due_glossary.append(g)
+                        seen_g.add(g["id"])
+            return {
+                "due_questions": due_questions[:15],
+                "due_glossary": due_glossary[:15],
+                "counts": {"questions": len(due_questions), "glossary": len(due_glossary)},
+                "total_due": len(due_questions) + len(due_glossary),
+            }
+
+    def export_progress_bundle(self) -> dict:
+        with self.conn() as c:
+            plan = [dict(r) for r in c.execute("SELECT day_num, slot_idx, done FROM plan_progress").fetchall()]
+            gl = [dict(r) for r in c.execute("SELECT id, mastery_state FROM glossary WHERE mastery_state != 'unseen'").fetchall()]
+            wq = [dict(r) for r in c.execute("SELECT question_id, wrong_count, last_wrong_at FROM wrong_queue").fetchall()]
+            srs = [dict(r) for r in c.execute("SELECT item_type, item_id, ease, interval_days, reps, due_at, last_rating, updated_at FROM srs_cards").fetchall()]
+            stars = [dict(r) for r in c.execute("SELECT item_type, item_id, course, title, snippet, created_at FROM starred_items").fetchall()]
+        return {
+            "plan_progress": plan,
+            "glossary_mastery": gl,
+            "wrong_queue": wq,
+            "srs_cards": srs,
+            "starred_items": stars,
+        }
+
+    def restore_progress_bundle(self, bundle: dict) -> dict:
+        now_s = now_iso()
+        with self.conn() as c:
+            for p in bundle.get("plan_progress") or []:
+                c.execute(
+                    "INSERT OR REPLACE INTO plan_progress (day_num, slot_idx, done, updated_at) VALUES (?, ?, ?, ?)",
+                    (int(p["day_num"]), int(p["slot_idx"]), 1 if p.get("done") else 0, now_s),
+                )
+            for g in bundle.get("glossary_mastery") or []:
+                if g.get("mastery_state") in ("unseen", "learning", "known"):
+                    c.execute("UPDATE glossary SET mastery_state=? WHERE id=?", (g["mastery_state"], g["id"]))
+            for s in bundle.get("srs_cards") or []:
+                c.execute(
+                    """INSERT OR REPLACE INTO srs_cards (item_type, item_id, ease, interval_days, reps, due_at, last_rating, updated_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        s["item_type"], s["item_id"], float(s.get("ease", 2.5)),
+                        float(s.get("interval_days", 0.0)), int(s.get("reps", 0)),
+                        s.get("due_at", now_s), int(s.get("last_rating", 0)), s.get("updated_at", now_s),
+                    ),
+                )
+            for st in bundle.get("starred_items") or []:
+                c.execute(
+                    """INSERT OR REPLACE INTO starred_items (item_type, item_id, course, title, snippet, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?)""",
+                    (st["item_type"], st["item_id"], st.get("course", ""), st.get("title", ""), st.get("snippet", ""), st.get("created_at", now_s)),
+                )
+        return {"ok": True}
+
 
 class TrainerHandler(BaseHTTPRequestHandler):
     server_version = "ZjuPsychTrainer/1.0"
@@ -744,11 +920,40 @@ class TrainerHandler(BaseHTTPRequestHandler):
             })
 
         if path == "/api/progress/export":
+            return self._send_json(200, db.export_progress_bundle())
+
+        if path == "/api/cheatsheets":
+            cs_file = DATA_DIR / "cheatsheets.json"
+            data = json.loads(cs_file.read_text(encoding="utf-8")) if cs_file.exists() else {}
+            return self._send_json(200, data)
+
+        if path == "/api/srs/due":
+            return self._send_json(200, db.get_srs_due())
+
+        if path == "/api/stars":
             with db.conn() as c:
-                plan = [dict(r) for r in c.execute("SELECT day_num, slot_idx, done FROM plan_progress").fetchall()]
-                gl = [dict(r) for r in c.execute("SELECT id, mastery_state FROM glossary WHERE mastery_state != 'unseen'").fetchall()]
-                wq = [dict(r) for r in c.execute("SELECT question_id, wrong_count, last_wrong_at FROM wrong_queue").fetchall()]
-            return self._send_json(200, {"plan_progress": plan, "glossary_mastery": gl, "wrong_queue": wq})
+                rows = c.execute("SELECT * FROM starred_items ORDER BY created_at DESC").fetchall()
+            return self._send_json(200, [dict(r) for r in rows])
+
+        if path == "/api/sync/pull":
+            code = ((qs.get("code") or [""])[0]).strip().upper()
+            if not code:
+                return self._send_json(400, {"error": "Missing sync code"})
+            with db.conn() as c:
+                row = c.execute("SELECT payload_json, updated_at FROM sync_blobs WHERE code=?", (code,)).fetchone()
+            if not row:
+                return self._send_json(404, {"error": f"同步码 {code} 不存在或已过期"})
+            bundle = json.loads(row["payload_json"])
+            db.restore_progress_bundle(bundle)
+            return self._send_json(200, {"ok": True, "code": code, "updated_at": row["updated_at"], "bundle": bundle})
+
+        if path == "/api/ai/status":
+            _, src = ai_client.resolve_api_key()
+            return self._send_json(200, {
+                "server_key_configured": src == "server",
+                "default_model": ai_client.DEFAULT_MODEL,
+                "supported_models": ai_client.SUPPORTED_MODELS,
+            })
 
         if path == "/api/overview":
             return self._send_json(200, db.get_overview())
@@ -957,16 +1162,155 @@ class TrainerHandler(BaseHTTPRequestHandler):
             return self._send_json(200, {"results": results})
 
         if path == "/api/progress/restore":
+            return self._send_json(200, db.restore_progress_bundle(body))
+
+        if path == "/api/srs/review":
+            itype = str(body.get("item_type") or "")
+            iid = str(body.get("item_id") or "")
+            rating = int(body.get("rating", 3))
+            if itype not in ("question", "glossary") or not iid:
+                return self._send_json(400, {"error": "Invalid item_type or item_id"})
+            return self._send_json(200, db.review_srs(itype, iid, rating))
+
+        if path == "/api/star/toggle":
+            itype = str(body.get("item_type") or "")
+            iid = str(body.get("item_id") or "")
+            if not itype or not iid:
+                return self._send_json(400, {"error": "Missing item_type or item_id"})
             with db.conn() as c:
-                for p in body.get("plan_progress") or []:
-                    c.execute(
-                        "INSERT OR REPLACE INTO plan_progress (day_num, slot_idx, done) VALUES (?, ?, ?)",
-                        (int(p["day_num"]), int(p["slot_idx"]), 1 if p["done"] else 0),
-                    )
-                for g in body.get("glossary_mastery") or []:
-                    if g.get("mastery_state") in ("unseen", "learning", "known"):
-                        c.execute("UPDATE glossary SET mastery_state=? WHERE id=?", (g["mastery_state"], g["id"]))
-            return self._send_json(200, {"ok": True})
+                exists = c.execute("SELECT 1 FROM starred_items WHERE item_type=? AND item_id=?", (itype, iid)).fetchone()
+                if exists:
+                    c.execute("DELETE FROM starred_items WHERE item_type=? AND item_id=?", (itype, iid))
+                    return self._send_json(200, {"starred": False})
+                c.execute(
+                    """INSERT INTO starred_items (item_type, item_id, course, title, snippet, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?)""",
+                    (itype, iid, str(body.get("course") or ""), str(body.get("title") or iid), str(body.get("snippet") or "")[:240], now_iso()),
+                )
+                return self._send_json(200, {"starred": True})
+
+        if path == "/api/sync/push":
+            req_code = str(body.get("code") or "").strip().upper()
+            code = req_code if re.fullmatch(r"[A-Z0-9]{4,12}", req_code) else ("PSY" + secrets.token_hex(2).upper())
+            bundle = db.export_progress_bundle()
+            now_s = now_iso()
+            with db.conn() as c:
+                c.execute(
+                    "INSERT OR REPLACE INTO sync_blobs (code, payload_json, updated_at) VALUES (?, ?, ?)",
+                    (code, json.dumps(bundle, ensure_ascii=False), now_s),
+                )
+            return self._send_json(200, {"ok": True, "code": code, "updated_at": now_s})
+
+        if path == "/api/ai/chat":
+            api_key, key_src = ai_client.resolve_api_key(self.headers.get("X-Gemini-Api-Key"))
+            if not api_key:
+                return self._send_json(400, {"error": "尚未配置 Gemini API Key。请在右上角「设置」中粘贴你的 Gemini Key，或在 Render 环境变量中设置 GEMINI_API_KEY。"})
+            msg = str(body.get("message") or "").strip()
+            if not msg:
+                return self._send_json(400, {"error": "请输入要提问的内容"})
+            ctx = str(body.get("context") or "").strip()
+            full_input = f"【学生当前正在学习的页面上下文】\n{ctx}\n\n【学生提问】\n{msg}" if ctx else msg
+            res = ai_client.call_gemini(
+                api_key=api_key,
+                user_input=full_input,
+                model=body.get("model"),
+                previous_interaction_id=body.get("previous_interaction_id") or None,
+                base_url=self.headers.get("X-Gemini-Base-Url") or None,
+            )
+            if not res.get("ok"):
+                return self._send_json(int(res.get("status", 502)), {"error": res.get("error", "AI 调用失败")})
+            return self._send_json(200, {
+                "reply": res["text"],
+                "interaction_id": res["interaction_id"],
+                "model": res["model"],
+                "key_source": key_src,
+            })
+
+        if path == "/api/ai/grade":
+            api_key, _ = ai_client.resolve_api_key(self.headers.get("X-Gemini-Api-Key"))
+            if not api_key:
+                return self._send_json(400, {"error": "请先配置 Gemini API Key 再使用智能批改"})
+            qid = str(body.get("question_id") or "")
+            user_ans = str(body.get("user_answer") or "").strip()
+            if not qid or not user_ans:
+                return self._send_json(400, {"error": "缺少题目 ID 或学生答案"})
+            with db.conn() as c:
+                row = c.execute("SELECT payload_json FROM questions WHERE id=?", (qid,)).fetchone()
+            if not row:
+                return self._send_json(404, {"error": "题目不存在"})
+            q = json.loads(row["payload_json"])
+            rubric = q.get("rubric") or []
+            grade_prompt = (
+                f"请严格按以下浙大期末主观题采分点批改学生作答，并**仅返回一个合法 JSON 对象**（不要额外寒暄）：\n"
+                f"题目：{q['prompt']}\n"
+                f"参考答案：{q.get('reference_answer', '')}\n"
+                f"采分点列表（从 0 开始编号）：{json.dumps(rubric, ensure_ascii=False)}\n"
+                f"学生作答：{user_ans}\n\n"
+                f"返回 JSON 格式：\n"
+                f'{{"matched_indices": [命中的采分点整数索引], "score": 命中数, "max_score": {max(1, len(rubric))}, '
+                f'"feedback": "2句精准点评", "missing_keywords": ["漏掉的核心术语或要点"], "upgrade_sentence": "补上这句话即可拿满分"}}'
+            )
+            res = ai_client.call_gemini(api_key=api_key, user_input=grade_prompt, model=body.get("model"))
+            if not res.get("ok"):
+                return self._send_json(int(res.get("status", 502)), {"error": res.get("error", "AI 批改失败")})
+            parsed = ai_client.parse_json_block(res["text"])
+            if not parsed:
+                return self._send_json(200, {
+                    "matched_indices": [],
+                    "score": 0,
+                    "max_score": max(1, len(rubric)),
+                    "feedback": res["text"],
+                    "missing_keywords": [],
+                    "upgrade_sentence": "",
+                })
+            matched = [int(i) for i in (parsed.get("matched_indices") or []) if isinstance(i, int) and 0 <= i < len(rubric)]
+            return self._send_json(200, {
+                "matched_indices": matched,
+                "score": len(matched),
+                "max_score": max(1, len(rubric)),
+                "feedback": str(parsed.get("feedback") or ""),
+                "missing_keywords": list(parsed.get("missing_keywords") or []),
+                "upgrade_sentence": str(parsed.get("upgrade_sentence") or ""),
+            })
+
+        if path == "/api/ai/generate-variant":
+            api_key, _ = ai_client.resolve_api_key(self.headers.get("X-Gemini-Api-Key"))
+            if not api_key:
+                return self._send_json(400, {"error": "请先配置 Gemini API Key 再生成变式题"})
+            course = str(body.get("course") or "认知心理学")
+            topic = str(body.get("topic") or "")
+            base_prompt = str(body.get("base_prompt") or "")
+            vid = f"ai-var-{secrets.token_hex(3)}"
+            gen_prompt = (
+                f"请为浙大《{course}》考点「{topic}」设计 1 道**全新换情境单选题（schema_version: 1）**。\n"
+                f"{'参考母题（请换一个全新实验/生活情境，禁止照抄）：' + base_prompt if base_prompt else ''}\n"
+                f"严格只返回一个 JSON 对象：\n"
+                f'{{"id": "{vid}", "course": "{course}", "topic": "{topic}", "type": "choice", "difficulty": "transfer", '
+                f'"blind_test": false, "prompt": "题干", "options": ["A选项","B选项","C选项","D选项"], '
+                f'"answer_index": 0, "explanation": "详细双语解析", '
+                f'"source": {{"kind": "依据教材或课件自编", "reference": "Gemini AI 现场变式草稿"}}}}'
+            )
+            res = ai_client.call_gemini(api_key=api_key, user_input=gen_prompt, model=body.get("model"))
+            if not res.get("ok"):
+                return self._send_json(int(res.get("status", 502)), {"error": res.get("error", "AI 生成失败")})
+            draft = ai_client.parse_json_block(res["text"])
+            if not draft:
+                return self._send_json(502, {"error": "AI 返回的变式题格式无法解析，请重试"})
+            draft["id"] = vid
+            draft["course"] = course
+            draft["topic"] = topic or draft.get("topic") or "绪论与研究方法"
+            draft["blind_test"] = False
+            err = validate_question_dict(draft)
+            if err:
+                return self._send_json(422, {"error": f"生成的变式题未通过 schema 校验：{err}", "draft": draft})
+            # Stage to data/drafts/ai_variants.json (never directly pollute formal seed.json)
+            drafts_dir = DATA_DIR / "drafts"
+            drafts_dir.mkdir(parents=True, exist_ok=True)
+            stage_file = drafts_dir / "ai_variants.json"
+            existing = json.loads(stage_file.read_text(encoding="utf-8")) if stage_file.exists() else []
+            existing.append(draft)
+            stage_file.write_text(json.dumps(existing, ensure_ascii=False, indent=2), encoding="utf-8")
+            return self._send_json(200, {"ok": True, "draft": draft})
 
         if path == "/api/admin/import":
             sc, res = db.import_bank(body)

@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import {
   ArrowRight,
   Award,
+  BookMarked,
+  Brain,
   Calendar,
   Check,
   FileText,
@@ -11,17 +13,24 @@ import {
   RotateCcw,
   Sparkles,
   Timer,
+  TrendingUp,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { api } from '../api';
 import { useToast } from '../components/Toast';
-import type { CourseName, MicroLesson, OverviewData, PastExamsPayload } from '../types';
+import type { CourseName, MicroLesson, OverviewData, PastExamsPayload, SrsDueData } from '../types';
+import { ambientAudio, type AmbientSoundKind } from '../utils/ambientAudio';
 
 interface DashboardViewProps {
   overview: OverviewData | null;
   lessons: MicroLesson[];
   pastExams?: PastExamsPayload | null;
+  srsDue?: SrsDueData | null;
+  starsCount?: number;
   onGoLearn: (course: string, topic: string) => void;
   onGoPastExams: (course: CourseName, archiveId?: string, subTab?: 'papers' | 'drill' | 'ranking') => void;
+  onGoCheatSheet: () => void;
   onGoReview: () => void;
   onGoExam: (course: string, kind: 'past' | 'blind') => void;
   onGoGlossary: () => void;
@@ -82,8 +91,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   overview,
   lessons,
   pastExams,
+  srsDue,
+  starsCount = 0,
   onGoLearn,
   onGoPastExams,
+  onGoCheatSheet,
   onGoReview,
   onGoExam,
   onGoGlossary,
@@ -94,6 +106,22 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [presetSeconds, setPresetSeconds] = useState(30 * 60);
   const [secondsLeft, setSecondsLeft] = useState(30 * 60);
   const [timerRunning, setTimerRunning] = useState(false);
+  const [ambient, setAmbient] = useState<AmbientSoundKind>(() => ambientAudio.getCurrent());
+
+  useEffect(() => {
+    return () => {
+      ambientAudio.stop();
+    };
+  }, []);
+
+  const switchAmbient = (kind: AmbientSoundKind) => {
+    setAmbient(kind);
+    ambientAudio.play(kind);
+    if (kind !== 'off') {
+      const label = kind === 'rain' ? '轻柔雨声' : kind === 'brown' ? '深度棕噪音' : '白噪音';
+      toast(`已开启专注环境音：${label}`, 'info');
+    }
+  };
 
   useEffect(() => {
     if (!timerRunning) return;
@@ -550,7 +578,38 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             ))}
           </div>
 
-          <div className="w-full mt-5 pt-4 border-t border-[var(--line)] grid grid-cols-2 gap-2">
+          <div className="w-full mt-4 pt-4 border-t border-[var(--line)] space-y-2">
+            <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
+              <span className="inline-flex items-center gap-1 font-medium">
+                {ambient === 'off' ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" style={{ color: 'var(--dio-mint-deep)' }} />}
+                专注环境白噪音（本地合成）
+              </span>
+            </div>
+            <div className="grid grid-cols-4 gap-1">
+              {([
+                ['off', '静音'],
+                ['rain', '雨声'],
+                ['brown', '棕噪'],
+                ['white', '白噪'],
+              ] as const).map(([k, lbl]) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => switchAmbient(k)}
+                  className="py-1 rounded-full text-[11px] border cursor-pointer transition-colors"
+                  style={
+                    ambient === k
+                      ? { background: 'var(--dio-mint-tint)', borderColor: 'var(--dio-mint-deep)', color: 'var(--dio-mint-deep)', fontWeight: 600 }
+                      : { background: 'var(--bg-soft)', borderColor: 'var(--line)', color: 'var(--text-muted)' }
+                  }
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="w-full mt-4 pt-4 border-t border-[var(--line)] grid grid-cols-2 gap-2">
             <button
               type="button"
               onClick={onGoGlossary}
@@ -560,11 +619,111 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => onGoExam('认知心理学', 'past')}
-              className="px-3 py-2 rounded-xl bg-[var(--bg-soft)] hover:bg-[var(--bg-alt)] border border-[var(--line)] text-xs font-medium text-[var(--text-secondary)] cursor-pointer transition-colors"
+              onClick={onGoCheatSheet}
+              className="px-3 py-2 rounded-xl bg-[var(--bg-soft)] hover:bg-[var(--bg-alt)] border border-[var(--line)] text-xs font-medium text-[var(--text-secondary)] cursor-pointer transition-colors inline-flex items-center justify-center gap-1"
             >
-              真题仿真模考
+              <BookMarked className="w-3.5 h-3.5" style={{ color: 'var(--dio-coral-deep)' }} />
+              考前小抄 {starsCount > 0 ? `(${starsCount})` : ''}
             </button>
+          </div>
+        </div>
+      </section>
+
+      {/* ==================== SM-2 Forgetting Curve Alert + Exam Score Estimator ==================== */}
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div className="lg:col-span-6 rounded-[22px] border border-[var(--line)] bg-[var(--surface)] p-5 shadow-[var(--shadow-1)] flex flex-col justify-between gap-4">
+          <div>
+            <div className="inline-flex items-center gap-1.5 text-xs font-semibold" style={{ color: 'var(--dio-coral-deep)' }}>
+              <Brain className="w-4 h-4" />
+              <span>SM-2 遗忘曲线 · 今日濒临遗忘预警</span>
+            </div>
+            <h2 className="text-base font-bold text-[var(--text)] mt-1" style={{ fontFamily: 'var(--font-display)' }}>
+              今日待巩固：{srsDue?.counts.questions ?? 0} 道高危题 · {srsDue?.counts.glossary ?? 0} 个双语词
+            </h2>
+            <p className="text-xs text-[var(--text-muted)] mt-1 leading-relaxed">
+              系统根据你在错题与 3D 闪卡中点击的「重来 / 模糊 / 熟练 / 秒杀」自动计算复习间隔，优先抢救最容易忘的考点。
+            </p>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={onGoReview}
+              className="dh-btn !min-h-[36px] !px-4 !text-xs"
+              style={{ background: 'var(--dio-coral-deep)', color: 'var(--dio-white)' }}
+            >
+              抢救待复习题 ({srsDue?.counts.questions ?? 0})
+            </button>
+            <button
+              type="button"
+              onClick={onGoGlossary}
+              className="dh-btn dh-btn-secondary !min-h-[36px] !px-4 !text-xs"
+            >
+              速刷易忘双语词 ({srsDue?.counts.glossary ?? 0})
+            </button>
+            <button
+              type="button"
+              onClick={onGoCheatSheet}
+              className="dh-btn dh-btn-secondary !min-h-[36px] !px-4 !text-xs"
+            >
+              打开考前小抄 / 打印 A4
+            </button>
+          </div>
+        </div>
+
+        <div className="lg:col-span-6 rounded-[22px] border border-[var(--line)] bg-[var(--surface)] p-5 shadow-[var(--shadow-1)] space-y-3">
+          <div className="flex items-center justify-between">
+            <div className="inline-flex items-center gap-1.5 text-xs font-semibold" style={{ color: 'var(--dio-mint-deep)' }}>
+              <TrendingUp className="w-4 h-4" />
+              <span>三科闭卷实时估分仪 & 20 天冲刺打卡格</span>
+            </div>
+            <span className="text-[11px] text-[var(--text-muted)] font-mono">目标 80–90 分</span>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2.5">
+            {(['认知心理学', '发展心理学', '心理测量'] as CourseName[]).map((c) => {
+              const st = overview?.courses.find((x) => x.course === c);
+              const cov = st ? st.practiced_questions / Math.max(1, st.total_questions) : 0;
+              const acc = st ? st.first_accuracy / 100 : 0;
+              const est = Math.min(96, Math.round(52 + cov * 26 + acc * 16));
+              return (
+                <div key={c} className="p-3 rounded-2xl bg-[var(--bg-soft)] border border-[var(--line)] text-center">
+                  <div className="text-[11px] text-[var(--text-muted)] truncate">{c.replace('心理学', '')}</div>
+                  <div className="text-xl font-mono font-bold tabular-nums text-[var(--text)] mt-0.5">
+                    {est}
+                    <span className="text-[11px] font-normal text-[var(--text-muted)]">分</span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="pt-1">
+            <div className="grid grid-cols-10 sm:grid-cols-20 gap-1" title="20 天打卡热力格（深绿=3微块全完）">
+              {DAY_PLAN.map((d) => {
+                const cnt = [0, 1, 2].filter((idx) =>
+                  Boolean(overview?.plan_progress.find((p) => p.day_num === d.day && p.slot_idx === idx && p.done))
+                ).length;
+                const bg =
+                  cnt === 3
+                    ? 'var(--dio-mint-deep)'
+                    : cnt === 2
+                    ? 'var(--dio-mint)'
+                    : cnt === 1
+                    ? 'var(--dio-mint-tint)'
+                    : 'var(--bg-alt)';
+                return (
+                  <button
+                    key={d.day}
+                    type="button"
+                    onClick={() => setSelectedDay(d.day)}
+                    title={`Day ${d.day}：已完成 ${cnt}/3 微块`}
+                    className="h-5 rounded-md border border-[var(--line)] cursor-pointer transition-transform hover:scale-110"
+                    style={{ background: bg }}
+                  />
+                );
+              })}
+            </div>
           </div>
         </div>
       </section>

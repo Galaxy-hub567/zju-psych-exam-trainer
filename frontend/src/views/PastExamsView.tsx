@@ -5,21 +5,27 @@ import {
   BookOpen,
   ChevronLeft,
   ChevronRight,
+  Eye,
+  EyeOff,
   FileText,
   Flame,
   Image as ImageIcon,
   ListChecks,
   Search,
   Sparkles,
+  Star,
   X,
   ZoomIn,
 } from 'lucide-react';
+import { api } from '../api';
 import { QuestionRunner } from '../components/QuestionRunner';
-import type { CourseName, GlossaryTerm, PastExamBlock, PastExamsPayload, Question } from '../types';
+import { useToast } from '../components/Toast';
+import type { CourseName, GlossaryTerm, PastExamBlock, PastExamsPayload, Question, StarredItem } from '../types';
 
 interface PastExamsViewProps {
   data: PastExamsPayload | null;
   glossary: GlossaryTerm[];
+  stars?: StarredItem[];
   initialCourse?: CourseName;
   initialArchiveId?: string;
   initialTab?: 'papers' | 'drill' | 'ranking';
@@ -33,6 +39,7 @@ const COURSES: CourseName[] = ['认知心理学', '发展心理学', '心理测�
 export const PastExamsView: React.FC<PastExamsViewProps> = ({
   data,
   glossary,
+  stars = [],
   initialCourse = '认知心理学',
   initialArchiveId,
   initialTab = 'papers',
@@ -40,11 +47,14 @@ export const PastExamsView: React.FC<PastExamsViewProps> = ({
   onGoLearn,
   onRefresh,
 }) => {
+  const toast = useToast();
   const [course, setCourse] = useState<CourseName>(initialCourse);
   const [tab, setTab] = useState<'papers' | 'drill' | 'ranking'>(initialTab);
   const [selectedArchiveId, setSelectedArchiveId] = useState<string>(initialArchiveId || '');
   const [paperSearch, setPaperSearch] = useState('');
   const [paperViewMode, setPaperViewMode] = useState<'full' | 'images'>('full');
+  const [maskAnswers, setMaskAnswers] = useState(false);
+  const [revealedBlocks, setRevealedBlocks] = useState<Record<number, boolean>>({});
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
 
   const [kindFilter, setKindFilter] = useState<'all' | '历史题面' | '回忆题整理' | '根据旧题改编'>('all');
@@ -66,7 +76,23 @@ export const PastExamsView: React.FC<PastExamsViewProps> = ({
   useEffect(() => {
     setPaperViewMode('full');
     setLightboxIdx(null);
+    setRevealedBlocks({});
   }, [selectedArchiveId, course]);
+
+  const isStarred = (itemType: string, itemId: string) =>
+    stars.some((s) => s.item_type === itemType && s.item_id === itemId);
+
+  const handleStarQuestion = async (q: Question) => {
+    const res = await api.toggleStar({
+      item_type: 'past_q',
+      item_id: q.id,
+      course: q.course,
+      title: `${q.topic}（${q.source.reference}）`,
+      snippet: q.prompt,
+    });
+    toast(res.starred ? '已加入「考前 2 小时星标急救清单」' : '已取消星标', 'ok');
+    onRefresh();
+  };
 
   const courseArchives = useMemo(
     () => (data?.archives || []).filter((a) => a.course === course),
@@ -299,6 +325,22 @@ export const PastExamsView: React.FC<PastExamsViewProps> = ({
                     <div className="text-xs text-[var(--text-muted)] mt-0.5">{activeArchive.structure_summary}</div>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMaskAnswers((m) => !m);
+                        setRevealedBlocks({});
+                      }}
+                      className="px-3 py-1.5 rounded-full text-xs font-semibold border cursor-pointer inline-flex items-center gap-1 transition-colors"
+                      style={
+                        maskAnswers
+                          ? { background: 'var(--dio-amber-tint)', borderColor: 'var(--dio-amber-deep)', color: 'var(--dio-amber-deep)' }
+                          : { background: 'var(--bg-soft)', borderColor: 'var(--line-mid)', color: 'var(--text-secondary)' }
+                      }
+                    >
+                      {maskAnswers ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                      {maskAnswers ? '退出遮罩背题' : '遮罩背题模式'}
+                    </button>
                     {archiveImages.length > 0 && (
                       <div className="inline-flex rounded-full border border-[var(--line-mid)] bg-[var(--bg-soft)] p-0.5 text-xs">
                         <button
@@ -416,6 +458,23 @@ export const PastExamsView: React.FC<PastExamsViewProps> = ({
                             </div>
                           );
                         }
+                        const shouldMask = maskAnswers && !revealedBlocks[idx] && (b.text || '').length >= 10;
+                        if (shouldMask) {
+                          return (
+                            <button
+                              key={idx}
+                              type="button"
+                              onClick={() => setRevealedBlocks((r) => ({ ...r, [idx]: true }))}
+                              className="w-full text-left px-3 py-1.5 rounded-lg border border-dashed border-[var(--line-mid)] bg-[var(--bg-soft)] text-[var(--text-secondary)] cursor-pointer hover:border-[var(--dio-amber-deep)] transition"
+                              title="点击揭晓本条解析/内容"
+                            >
+                              <span className="blur-[4px] select-none">{b.text}</span>
+                              <span className="ml-2 text-[10px] font-semibold not-italic" style={{ color: 'var(--dio-amber-deep)' }}>
+                                [点击揭晓]
+                              </span>
+                            </button>
+                          );
+                        }
                         return <div key={idx}>{b.text}</div>;
                       })
                     )}
@@ -509,13 +568,23 @@ export const PastExamsView: React.FC<PastExamsViewProps> = ({
                     <span>
                       <strong>真题溯源：</strong>[{activeQ.source.kind}] {activeQ.source.reference}
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => onGoLearn(activeQ.course, activeQ.topic)}
-                      className="underline font-semibold cursor-pointer"
-                    >
-                      查看「{activeQ.topic}」微课 →
-                    </button>
+                    <div className="flex items-center gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => handleStarQuestion(activeQ)}
+                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[var(--surface)] border border-[var(--dio-amber-deep)] font-semibold cursor-pointer"
+                      >
+                        <Star className={`w-3 h-3 ${isStarred('past_q', activeQ.id) ? 'fill-current' : ''}`} />
+                        {isStarred('past_q', activeQ.id) ? '已加急救清单' : '加入考前急救'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onGoLearn(activeQ.course, activeQ.topic)}
+                        className="underline font-semibold cursor-pointer"
+                      >
+                        查看「{activeQ.topic}」微课 →
+                      </button>
+                    </div>
                   </div>
                   <QuestionRunner
                     question={activeQ}

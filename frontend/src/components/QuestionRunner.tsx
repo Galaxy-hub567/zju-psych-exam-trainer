@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, XCircle, Sparkles, ArrowRight, RefreshCw, BookOpen } from 'lucide-react';
-import type { GlossaryTerm, MicroLesson, Question, SubmitResult } from '../types';
+import { Bot, CheckCircle2, XCircle, Sparkles, ArrowRight, RefreshCw, BookOpen } from 'lucide-react';
+import type { AiGradeResult, GlossaryTerm, MicroLesson, Question, SubmitResult } from '../types';
 import { api } from '../api';
 import { MathText } from './MathText';
+import { useToast } from './Toast';
 
 interface QuestionRunnerProps {
   question: Question | null;
@@ -30,9 +31,13 @@ export const QuestionRunner: React.FC<QuestionRunnerProps> = ({
   onSwitchQuestion,
   onOpenLesson,
 }) => {
+  const toast = useToast();
   const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
   const [textAns, setTextAns] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [aiGrading, setAiGrading] = useState(false);
+  const [aiGrade, setAiGrade] = useState<AiGradeResult | null>(null);
+  const [srsSaved, setSrsSaved] = useState<string>('');
   const [result, setResult] = useState<SubmitResult | null>(null);
   const [checkedRubric, setCheckedRubric] = useState<number[]>([]);
   const [selfGraded, setSelfGraded] = useState<{ score: number; max_score: number; is_correct: boolean; micro_lesson?: MicroLesson | null; mastery_status: string } | null>(null);
@@ -47,7 +52,38 @@ export const QuestionRunner: React.FC<QuestionRunnerProps> = ({
     setSelfGraded(null);
     setVariantMsg(null);
     setErr(null);
+    setAiGrade(null);
+    setSrsSaved('');
   }, [question?.id]);
+
+  const handleAiGrade = async () => {
+    if (!question || !textAns.trim()) {
+      toast('请先在作答框输入你的回答，再让 Gemini 批改', 'warn');
+      return;
+    }
+    setAiGrading(true);
+    try {
+      const res = await api.aiGrade({ question_id: question.id, user_answer: textAns });
+      setAiGrade(res);
+      if (res.matched_indices.length > 0) {
+        setCheckedRubric(res.matched_indices);
+      }
+      toast(`Gemini 批改完成：预估命中 ${res.score}/${res.max_score} 条采分点`, 'ok');
+    } catch (e: any) {
+      toast(e.message || 'AI 批改失败，请先在右下角 Gemini 助教设置中填 API Key', 'warn');
+    } finally {
+      setAiGrading(false);
+    }
+  };
+
+  const handleSrsRate = async (rating: 1 | 2 | 3 | 4, label: string) => {
+    if (!question) return;
+    try {
+      await api.reviewSrs('question', question.id, rating);
+      setSrsSaved(label);
+      toast(`已加入遗忘曲线：${label}`, 'ok');
+    } catch {}
+  };
 
   const handleSubmit = async () => {
     if (!question || submitting || result) return;
@@ -314,21 +350,74 @@ export const QuestionRunner: React.FC<QuestionRunnerProps> = ({
               )}
 
               {!selfGraded && (
-                <button
-                  type="button"
-                  disabled={submitting}
-                  onClick={handleSelfGrade}
-                  className="px-4 py-2 rounded-lg bg-[var(--accent-emerald)] text-white text-xs font-semibold hover:opacity-90 cursor-pointer"
-                >
-                  确认自评并记录进度
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={handleSelfGrade}
+                    className="px-4 py-2 rounded-full bg-[var(--accent-emerald)] text-white text-xs font-semibold hover:opacity-90 cursor-pointer"
+                  >
+                    确认自评并记录进度
+                  </button>
+                  <button
+                    type="button"
+                    disabled={aiGrading}
+                    onClick={handleAiGrade}
+                    className="px-4 py-2 rounded-full border text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                    style={{ background: 'var(--dio-mint-tint)', borderColor: 'var(--dio-mint-deep)', color: 'var(--dio-mint-deep)' }}
+                  >
+                    <Bot className="w-3.5 h-3.5" />
+                    {aiGrading ? 'Gemini 批改中...' : '✨ 让 Gemini 按采分点批改'}
+                  </button>
+                </div>
+              )}
+
+              {aiGrade && (
+                <div className="p-3 rounded-xl border text-xs space-y-1.5 animate-rise" style={{ background: 'var(--dio-mint-tint)', borderColor: 'var(--dio-mint-deep)' }}>
+                  <div className="font-bold" style={{ color: 'var(--dio-mint-deep)' }}>
+                    Gemini 智能批改（预估 {aiGrade.score} / {aiGrade.max_score} · 已自动勾选命中项）
+                  </div>
+                  <div className="text-[var(--text)]">{aiGrade.feedback}</div>
+                  {aiGrade.missing_keywords.length > 0 && (
+                    <div style={{ color: 'var(--dio-coral-deep)' }}>
+                      <strong>漏掉的关键词：</strong>{aiGrade.missing_keywords.join('、')}
+                    </div>
+                  )}
+                  {aiGrade.upgrade_sentence && (
+                    <div className="text-[var(--text-secondary)]">
+                      <strong>满分补句建议：</strong>{aiGrade.upgrade_sentence}
+                    </div>
+                  )}
+                </div>
               )}
             </div>
           )}
 
-          <div className="p-3 rounded-lg bg-[var(--bg-paper)] border border-[var(--border-soft)] text-xs space-y-1.5">
+          <div className="p-3 rounded-lg bg-[var(--bg-paper)] border border-[var(--border-soft)] text-xs space-y-2">
             <div><strong>解析：</strong><MathText text={result.explanation} glossary={glossary} /></div>
             <div className="text-[var(--text-muted)]"><strong>出处：</strong>{result.source.kind} · {result.source.reference}</div>
+            <div className="pt-2 border-t border-[var(--border-soft)] flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] text-[var(--text-muted)]">
+                SM-2 遗忘曲线记忆调度：{srsSaved ? `已标记「${srsSaved}」` : '按掌握手感排期复查'}
+              </span>
+              <div className="flex flex-wrap gap-1">
+                {([
+                  [1, '重来 10m'],
+                  [2, '模糊 1天'],
+                  [3, '熟练 3天'],
+                  [4, '秒杀 7天'],
+                ] as const).map(([r, lbl]) => (
+                  <button
+                    key={r}
+                    type="button"
+                    onClick={() => handleSrsRate(r, lbl)}
+                    className="px-2.5 py-0.5 rounded-full text-[11px] border border-[var(--line-mid)] bg-[var(--surface)] hover:border-[var(--zone-deep)] cursor-pointer"
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
 
           {remedialLesson && (

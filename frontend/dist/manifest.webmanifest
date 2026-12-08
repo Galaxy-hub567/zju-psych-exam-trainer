@@ -1,0 +1,17 @@
+{
+  "name": "PsyStudio · ZJU 心理学三门课冲刺",
+  "short_name": "PsyStudio",
+  "description": "面向浙大学生的《认知心理学》《发展心理学》《心理测量》20天期末速通与真题刷题工作台",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FFFFFF",
+  "theme_color": "#136A5A",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -176,3 +176,42 @@ export interface PastExamsPayload {
     total_images?: number;
   };
 }
+
+export interface CheatSheetsData {
+  formulas: { course: CourseName; name: string; latex: string; note: string }[];
+  paradigms: { course: CourseName; name: string; measures: string; key_result: string }[];
+  exam_rules: { course: CourseName; title: string; detail: string }[];
+  key_definitions: { course: CourseName; topic: string; zh: string; en: string; abbr: string; plain_def: string; exam_trap: string }[];
+  senior_cha_highlights: { term: string; definition: string }[];
+}
+
+export interface SrsDueData {
+  due_questions: (Question & { due_at?: string })[];
+  due_glossary: (GlossaryTerm & { due_at?: string; last_rating?: number })[];
+  counts: { questions: number; glossary: number };
+  total_due: number;
+}
+
+export interface StarredItem {
+  item_type: string;
+  item_id: string;
+  course: string;
+  title: string;
+  snippet: string;
+  created_at: string;
+}
+
+export interface AiStatus {
+  server_key_configured: boolean;
+  default_model: string;
+  supported_models: { id: string; label: string }[];
+}
+
+export interface AiGradeResult {
+  matched_indices: number[];
+  score: number;
+  max_score: number;
+  feedback: string;
+  missing_keywords: string[];
+  upgrade_sentence: string;
+}
