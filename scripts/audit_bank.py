@@ -11,7 +11,7 @@ from collections import Counter, defaultdict
 from difflib import SequenceMatcher
 from pathlib import Path
 
-PROJ = Path(r"D:\AntigravityProjects\zju-psych-exam-trainer")
+PROJ = Path(__file__).resolve().parent.parent
 DATA = PROJ / "data"
 DRAFTS = DATA / "drafts"
 
