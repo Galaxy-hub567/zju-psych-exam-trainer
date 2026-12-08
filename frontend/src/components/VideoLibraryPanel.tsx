@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { ExternalLink, Film, Play, Plus, Search, Trash2, Video, X } from 'lucide-react';
 import { api } from '../api';
-import type { CourseVideo, MicroLesson, SlideItem } from '../types';
+import type { CourseVideo, GeneratedVideoInfo, MicroLesson, SlideItem } from '../types';
 import { MotionExplainerPlayer } from './MotionExplainerPlayer';
 import { useToast } from './Toast';
 
@@ -11,12 +11,15 @@ interface VideoLibraryPanelProps {
   videos: CourseVideo[];
   lesson?: MicroLesson | null;
   slides?: SlideItem[];
+  generatedVideo?: GeneratedVideoInfo | null;
+  canGenerateVideo?: boolean;
+  onVideoGenerated?: () => void;
   onRefreshVideos: () => void;
 }
 
 const PROVIDER_BADGE: Record<string, { label: string; bg: string; fg: string }> = {
-  bilibili: { label: 'B站嵌入式短视频', bg: 'var(--dio-rose-tint)', fg: 'var(--dio-rose-deep)' },
-  youtube: { label: 'YouTube 动画精讲', bg: 'var(--dio-coral-tint)', fg: 'var(--dio-coral-deep)' },
+  bilibili: { label: 'B站中文精讲 · 免翻墙', bg: 'var(--dio-rose-tint)', fg: 'var(--dio-rose-deep)' },
+  youtube: { label: 'YouTube 双语动画', bg: 'var(--dio-coral-tint)', fg: 'var(--dio-coral-deep)' },
   mp4: { label: '直链短视频', bg: 'var(--dio-mint-tint)', fg: 'var(--dio-mint-deep)' },
   link: { label: '全网精讲短视频', bg: 'var(--dio-amber-tint)', fg: 'var(--dio-amber-deep)' },
 };
@@ -27,6 +30,9 @@ export const VideoLibraryPanel: React.FC<VideoLibraryPanelProps> = ({
   videos,
   lesson,
   slides = [],
+  generatedVideo,
+  canGenerateVideo = false,
+  onVideoGenerated,
   onRefreshVideos,
 }) => {
   const toast = useToast();
@@ -40,8 +46,10 @@ export const VideoLibraryPanel: React.FC<VideoLibraryPanelProps> = ({
 
   const matchedVideos = useMemo(() => {
     const exact = videos.filter((v) => v.course === course && v.topic === topic);
-    if (exact.length > 0) return exact;
-    return videos.filter((v) => v.course === course).slice(0, 4);
+    const list = exact.length > 0 ? exact : videos.filter((v) => v.course === course).slice(0, 4);
+    // Prioritize domestic Bilibili Chinese videos first for smooth instant loading in China
+    const rank = (p: string) => (p === 'bilibili' ? 0 : p === 'mp4' ? 1 : p === 'youtube' ? 2 : 3);
+    return [...list].sort((a, b) => rank(a.provider) - rank(b.provider));
   }, [videos, course, topic]);
 
   const activeVideo = useMemo(
@@ -89,19 +97,27 @@ export const VideoLibraryPanel: React.FC<VideoLibraryPanelProps> = ({
 
   return (
     <div className="space-y-5">
-      {/* 1. Built-in 90s Animated Motion Explainer Video (Auto-generated for EVERY unit!) */}
-      {lesson && <MotionExplainerPlayer lesson={lesson} slides={slides} />}
+      {/* 1. Real Pre-Rendered Neural-Voiced 720p HD Studio Explainer MP4 */}
+      {lesson && (
+        <MotionExplainerPlayer
+          lesson={lesson}
+          slides={slides}
+          generatedVideo={generatedVideo}
+          canGenerateVideo={canGenerateVideo}
+          onVideoGenerated={onVideoGenerated}
+        />
+      )}
 
-      {/* 2. Curated Short Explainer Videos (YouTube CrashCourse/Sprouts/StatQuest + Bilibili + Custom) */}
+      {/* 2. Curated High-View Bilibili Chinese + YouTube Short Videos */}
       <div className="rounded-[22px] border border-[var(--line)] bg-[var(--surface)] p-6 shadow-[var(--shadow-1)] space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="text-sm font-bold text-[var(--text)] flex items-center gap-2">
               <Video className="w-4 h-4" style={{ color: 'var(--zone-deep)' }} />
-              全网高赞短视频精讲（CrashCourse / Sprouts / StatQuest / B站短视频）
+              全网高赞中文短视频精讲（优先 B站免翻墙直连 · 全 34 讲覆盖）
             </h3>
             <p className="text-xs text-[var(--text-muted)] mt-0.5">
-              精选 5–12 分钟高口碑科普与动画短视频，支持页内直播，也可 3 秒贴入任意 B 站 BV 号 / YouTube / MP4 链接。
+              已按考点精选 45 条 B站高赞心理学精讲短片 + 7 条双语科普动画，支持页内 16:9 直播或贴入任意新链接。
             </p>
           </div>
 

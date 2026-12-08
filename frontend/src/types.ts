@@ -41,7 +41,16 @@ export interface RuntimeInfo {
     docx: boolean;
     pptx: boolean;
     txt: boolean;
+    video_gen?: boolean;
   };
+}
+
+export interface GeneratedVideoInfo {
+  id: string;
+  url: string;
+  poster: string;
+  duration_sec?: number;
+  size_kb?: number;
 }
 
 export interface CourseStat {

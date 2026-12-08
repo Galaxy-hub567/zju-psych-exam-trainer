@@ -5,6 +5,7 @@ import type {
   CourseItem,
   CourseVideo,
   ExamPaper,
+  GeneratedVideoInfo,
   GlossaryTerm,
   MicroLesson,
   OverviewData,
@@ -57,6 +58,12 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   getRuntime: () => req<RuntimeInfo>('/api/runtime'),
+  getGeneratedVideos: () => req<Record<string, GeneratedVideoInfo>>('/api/generated-videos'),
+  generateLessonVideo: (payload: { lesson_id?: string; course?: string; topic?: string }) =>
+    req<{ ok: boolean; id: string; url: string; poster: string; duration_sec: number; size_kb: number }>('/api/video/generate', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   openDesktopDataDir: () =>
     req<{ ok: boolean; path: string }>('/api/desktop/open-data-dir', { method: 'POST', body: JSON.stringify({}) }),
   ingestStudioFile: (payload: {

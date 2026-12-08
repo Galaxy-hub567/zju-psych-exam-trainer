@@ -549,6 +549,27 @@ class TrainerBackendTest(unittest.TestCase):
         finally:
             trainer_app.USER_UPLOADS_DIR = orig_uploads
 
+    def test_13_generated_videos_and_range_streaming(self) -> None:
+        sc, vids = self._req("GET", "/api/videos")
+        self.assertEqual(sc, 200)
+        bili = [v for v in vids if v["provider"] == "bilibili"]
+        self.assertGreaterEqual(len(bili), 40)
+        self.assertFalse(any("classroom.zju.edu.cn" in v["url"] for v in vids))
+
+        sc, gv = self._req("GET", "/api/generated-videos")
+        self.assertEqual(sc, 200)
+        self.assertIn("cog-ml-07", gv)
+        # Verify HTTP 206 Range Request streaming for HTML5 <video> seeking
+        req = urllib.request.Request(
+            f"{self.base_url}{gv['cog-ml-07']['url']}",
+            headers={"Range": "bytes=0-1023"},
+        )
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            self.assertEqual(resp.status, 206)
+            self.assertEqual(resp.headers.get("Accept-Ranges"), "bytes")
+            self.assertTrue((resp.headers.get("Content-Range") or "").startswith("bytes 0-1023/"))
+            self.assertEqual(len(resp.read()), 1024)
+
 
 if __name__ == "__main__":
     unittest.main()

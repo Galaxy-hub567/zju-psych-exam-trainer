@@ -20,6 +20,10 @@ from urllib.parse import parse_qs, urlparse
 
 import ai_client
 import file_ingest
+try:
+    import video_engine
+except Exception:
+    video_engine = None  # type: ignore
 
 
 def _resolve_resource_root() -> Path:
@@ -362,14 +366,14 @@ class TrainerDB:
                         row,
                     )
 
-            # Remove any legacy ZJU classroom entries and sync curated web short videos
-            c.execute("DELETE FROM course_videos WHERE provider='zju' OR url LIKE '%classroom.zju.edu.cn%'")
+            # Remove any legacy ZJU classroom entries & refresh curated seed short videos (preserving user-added videos)
+            c.execute("DELETE FROM course_videos WHERE provider='zju' OR url LIKE '%classroom.zju.edu.cn%' OR id LIKE 'vid-seed-%'")
             if (DATA_DIR / "videos_seed.json").exists():
                 vids = json.loads((DATA_DIR / "videos_seed.json").read_text(encoding="utf-8"))
                 now = now_iso()
                 for v in vids:
                     c.execute(
-                        """INSERT OR IGNORE INTO course_videos (id, course, topic, title, provider, url, embed_url, duration, note, created_at)
+                        """INSERT OR REPLACE INTO course_videos (id, course, topic, title, provider, url, embed_url, duration, note, created_at)
                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                         (v["id"], v["course"], v["topic"], v["title"], v.get("provider", "link"), v["url"], v.get("embed_url", ""), v.get("duration", ""), v.get("note", ""), now),
                     )
@@ -1235,12 +1239,45 @@ class TrainerHandler(BaseHTTPRequestHandler):
 
         if path == "/api/runtime":
             is_desktop = bool(os.environ.get("UNISPRINT_DESKTOP") == "1" or getattr(sys, "frozen", False))
+            caps = file_ingest.get_capabilities()
+            caps["video_gen"] = bool(video_engine and video_engine.is_video_gen_available())
             return self._send_json(200, {
                 "is_desktop": is_desktop,
                 "app_version": APP_VERSION,
                 "data_dir": str(USER_DATA_DIR),
-                "capabilities": file_ingest.get_capabilities(),
+                "capabilities": caps,
             })
+
+        if path == "/api/generated-videos":
+            manifest: dict[str, dict] = {}
+            gen_meta_file = DATA_DIR / "generated_videos.json"
+            meta_map = json.loads(gen_meta_file.read_text(encoding="utf-8")) if gen_meta_file.exists() else {}
+            builtin_dir = STATIC_DIR / "videos"
+            if builtin_dir.is_dir():
+                for mp4 in builtin_dir.glob("*.mp4"):
+                    lid = mp4.stem
+                    jpg = builtin_dir / f"{lid}.jpg"
+                    m = meta_map.get(lid) or {}
+                    manifest[lid] = {
+                        "id": lid,
+                        "url": f"/static/videos/{mp4.name}",
+                        "poster": f"/static/videos/{jpg.name}" if jpg.is_file() else "",
+                        "duration_sec": m.get("duration_sec", 0),
+                        "size_kb": round(mp4.stat().st_size / 1024, 1),
+                    }
+            user_vid_dir = USER_UPLOADS_DIR / "videos"
+            if user_vid_dir.is_dir():
+                for mp4 in user_vid_dir.glob("*.mp4"):
+                    lid = mp4.stem
+                    jpg = user_vid_dir / f"{lid}.jpg"
+                    manifest[lid] = {
+                        "id": lid,
+                        "url": f"/static/user/videos/{mp4.name}",
+                        "poster": f"/static/user/videos/{jpg.name}" if jpg.is_file() else "",
+                        "duration_sec": 0,
+                        "size_kb": round(mp4.stat().st_size / 1024, 1),
+                    }
+            return self._send_json(200, manifest)
 
         if path == "/api/past-exams":
             arc_file = DATA_DIR / "past_exams_archive.json"
@@ -1830,6 +1867,57 @@ class TrainerHandler(BaseHTTPRequestHandler):
                 c.execute("DELETE FROM course_videos WHERE id=?", (vid,))
             return self._send_json(200, {"ok": True})
 
+        if path == "/api/video/generate":
+            if not video_engine or not video_engine.is_video_gen_available():
+                return self._send_json(400, {"error": "当前云端精简环境不支持现场渲染视频，请使用 Windows 桌面版 UniSprint Studio 一键生成真人配音 MP4 短视频！"})
+            lesson_id = str(body.get("lesson_id") or "").strip()
+            course = str(body.get("course") or "").strip()
+            topic = str(body.get("topic") or "").strip()
+            with db.conn() as c:
+                row = None
+                if lesson_id:
+                    row = c.execute("SELECT payload_json FROM micro_lessons WHERE id=?", (lesson_id,)).fetchone()
+                if not row and course and topic:
+                    row = c.execute("SELECT payload_json FROM micro_lessons WHERE course=? AND topic=?", (course, topic)).fetchone()
+                if not row:
+                    return self._send_json(404, {"error": "未找到目标微课单元"})
+                ml = json.loads(row["payload_json"])
+                crow = c.execute("SELECT accent FROM courses WHERE name=?", (ml["course"],)).fetchone()
+                accent = crow["accent"] if crow else "mint"
+                c_slides = [json.loads(r["payload_json"]) for r in c.execute("SELECT payload_json FROM custom_slides WHERE course=?", (ml["course"],)).fetchall()]
+            cat_file = DATA_DIR / "slides_catalog.json"
+            b_slides = json.loads(cat_file.read_text(encoding="utf-8")) if cat_file.exists() else []
+            all_slides = c_slides + b_slides
+            ml_slides = [
+                s for s in all_slides
+                if s["id"] in (ml.get("slide_ids") or []) or (s.get("course") == ml["course"] and s.get("topic") == ml["topic"])
+            ]
+            out_dir = USER_UPLOADS_DIR / "videos"
+            out_dir.mkdir(parents=True, exist_ok=True)
+            lid = ml["id"]
+            out_mp4 = out_dir / f"{lid}.mp4"
+            out_jpg = out_dir / f"{lid}.jpg"
+            try:
+                res = video_engine.render_lesson_video(
+                    lesson=ml,
+                    slides=ml_slides,
+                    out_mp4=out_mp4,
+                    out_poster=out_jpg,
+                    accent=accent,
+                    static_root=STATIC_DIR,
+                    user_uploads_root=USER_UPLOADS_DIR,
+                )
+                return self._send_json(200, {
+                    "ok": True,
+                    "id": lid,
+                    "url": f"/static/user/videos/{lid}.mp4",
+                    "poster": f"/static/user/videos/{lid}.jpg",
+                    "duration_sec": res["duration_sec"],
+                    "size_kb": res["size_kb"],
+                })
+            except Exception as exc:
+                return self._send_json(500, {"error": f"视频渲染失败：{exc}"})
+
         if path == "/api/desktop/open-data-dir":
             is_desktop = bool(os.environ.get("UNISPRINT_DESKTOP") == "1" or getattr(sys, "frozen", False))
             if not is_desktop:
@@ -2006,10 +2094,35 @@ class TrainerHandler(BaseHTTPRequestHandler):
     def _serve_file(self, target: Path) -> None:
         ctype, _ = mimetypes.guess_type(str(target))
         if not ctype:
-            ctype = "application/octet-stream"
+            ctype = "video/mp4" if target.suffix.lower() == ".mp4" else "application/octet-stream"
+        total_size = target.stat().st_size
+        range_hdr = self.headers.get("Range")
+        if range_hdr and range_hdr.startswith("bytes="):
+            try:
+                spec = range_hdr[len("bytes="):].split(",")[0].strip()
+                s_str, e_str = spec.split("-", 1)
+                start = int(s_str) if s_str else 0
+                end = int(e_str) if e_str else total_size - 1
+                start = max(0, min(start, total_size - 1))
+                end = max(start, min(end, total_size - 1))
+                chunk_len = end - start + 1
+                with target.open("rb") as fh:
+                    fh.seek(start)
+                    data = fh.read(chunk_len)
+                self.send_response(206)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Content-Range", f"bytes {start}-{end}/{total_size}")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
+            except Exception:
+                pass
         data = target.read_bytes()
         self.send_response(200)
         self.send_header("Content-Type", ctype)
+        self.send_header("Accept-Ranges", "bytes")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)

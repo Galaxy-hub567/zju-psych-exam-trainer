@@ -1,4 +1,4 @@
-const CACHE_NAME = 'unisprint-v4';
+const CACHE_NAME = 'unisprint-v5';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();

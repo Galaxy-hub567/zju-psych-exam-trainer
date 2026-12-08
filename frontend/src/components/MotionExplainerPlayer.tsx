@@ -1,377 +1,218 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  ChevronLeft,
-  ChevronRight,
-  Film,
-  Pause,
-  Play,
-  RotateCcw,
-  Sparkles,
-  Volume2,
-  VolumeX,
-} from 'lucide-react';
-import type { MicroLesson, SlideItem } from '../types';
-import { MathText } from './MathText';
+import React, { useEffect, useRef, useState } from 'react';
+import { Download, Film, RefreshCw, Sparkles, Volume2 } from 'lucide-react';
+import { api } from '../api';
+import type { GeneratedVideoInfo, MicroLesson, SlideItem } from '../types';
+import { useToast } from './Toast';
 
 interface MotionExplainerPlayerProps {
   lesson: MicroLesson;
   slides: SlideItem[];
+  generatedVideo?: GeneratedVideoInfo | null;
+  canGenerateVideo?: boolean;
+  onVideoGenerated?: () => void;
 }
 
-interface SceneSpec {
-  id: string;
-  tag: string;
-  title: string;
-  durationSec: number;
-  narration: string;
-  kind: 'intro' | 'points' | 'slide' | 'trap' | 'template';
-}
+const SPEEDS = [1, 1.25, 1.5, 2] as const;
 
-function stripMarkdownForSpeech(s: string): string {
-  return (s || '')
-    .replace(/\$\$[^$]+\$\$/g, '核心公式')
-    .replace(/\$[^$]+\$/g, '')
-    .replace(/\*\*/g, '')
-    .replace(/[`#]/g, '')
-    .trim();
-}
+export const MotionExplainerPlayer: React.FC<MotionExplainerPlayerProps> = ({
+  lesson,
+  generatedVideo,
+  canGenerateVideo = false,
+  onVideoGenerated,
+}) => {
+  const toast = useToast();
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [speed, setSpeed] = useState<number>(1);
+  const [rendering, setRendering] = useState(false);
+  const [localVideo, setLocalVideo] = useState<GeneratedVideoInfo | null>(null);
 
-export const MotionExplainerPlayer: React.FC<MotionExplainerPlayerProps> = ({ lesson, slides }) => {
-  const [sceneIdx, setSceneIdx] = useState(0);
-  const [playing, setPlaying] = useState(false);
-  const [voiceOn, setVoiceOn] = useState(true);
-  const [speed, setSpeed] = useState<1 | 1.25 | 1.5>(1.25);
-  const [elapsedInScene, setElapsedInScene] = useState(0);
-  const timerRef = useRef<number | null>(null);
+  const activeVideo = localVideo && localVideo.id === lesson.id ? localVideo : generatedVideo || null;
 
-  const scenes = useMemo<SceneSpec[]>(() => {
-    const out: SceneSpec[] = [
-      {
-        id: 'intro',
-        tag: `SCENE 01 · ${lesson.course}`,
-        title: `90秒搞懂：${lesson.topic}`,
-        durationSec: 12,
-        narration: `欢迎来到 ${lesson.course} 极速微视频，本节讲 ${lesson.topic}。核心一句话：${stripMarkdownForSpeech(lesson.plain_summary)}`,
-        kind: 'intro',
-      },
-      {
-        id: 'points',
-        tag: 'SCENE 02 · 双语得分关键词',
-        title: '考场必抓核心得分点',
-        durationSec: 15,
-        narration: `记住以下核心得分关键词：${lesson.bilingual_key_points
-          .slice(0, 3)
-          .map(stripMarkdownForSpeech)
-          .join('。其次，')}`,
-        kind: 'points',
-      },
-    ];
-    if (slides.length > 0) {
-      out.push({
-        id: 'slide',
-        tag: 'SCENE 03 · 实验原图视觉锚点',
-        title: slides[0].caption || '核心实验与图示拆解',
-        durationSec: 12,
-        narration: `来看本讲核心图示：${slides[0].caption}。${(slides[0].ocr_snippet || '').slice(0, 80)}`,
-        kind: 'slide',
-      });
+  useEffect(() => {
+    setSpeed(1);
+    if (videoRef.current) {
+      videoRef.current.playbackRate = 1;
     }
-    if (lesson.confusable_pairs.length > 0) {
-      const cp = lesson.confusable_pairs[0];
-      out.push({
-        id: 'trap',
-        tag: 'SCENE 04 · 考场防丢分红蓝对撞',
-        title: `${cp.a} vs ${cp.b}`,
-        durationSec: 12,
-        narration: `最容易考混的一对概念是 ${stripMarkdownForSpeech(cp.a)} 和 ${stripMarkdownForSpeech(cp.b)}。区分秘诀：${stripMarkdownForSpeech(cp.diff)}`,
-        kind: 'trap',
-      });
-    }
-    out.push({
-      id: 'template',
-      tag: 'SCENE 05 · 考场万能满分骨架',
-      title: '闭卷直接默写这套模板',
-      durationSec: 13,
-      narration: `最后记住考场万能答题骨架：${stripMarkdownForSpeech(lesson.exam_template)}。看完直接去刷两道变式题巩固吧！`,
-      kind: 'template',
-    });
-    return out;
-  }, [lesson, slides]);
+  }, [lesson.id, activeVideo?.url]);
 
-  const stopSpeech = () => {
-    try {
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-      }
-    } catch {}
+  const applySpeed = (nextSpeed: number) => {
+    setSpeed(nextSpeed);
+    if (videoRef.current) {
+      videoRef.current.playbackRate = nextSpeed;
+    }
   };
 
-  const speakScene = (scene: SceneSpec, rate: number) => {
-    stopSpeech();
-    if (!voiceOn || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+  const handleGenerate = async () => {
+    setRendering(true);
     try {
-      const utter = new SpeechSynthesisUtterance(scene.narration);
-      utter.lang = 'zh-CN';
-      utter.rate = rate;
-      window.speechSynthesis.speak(utter);
-    } catch {}
-  };
-
-  // Reset when lesson changes
-  useEffect(() => {
-    setPlaying(false);
-    setSceneIdx(0);
-    setElapsedInScene(0);
-    stopSpeech();
-    return () => stopSpeech();
-  }, [lesson.id]);
-
-  // Speak when playing & scene changes
-  useEffect(() => {
-    if (!playing) {
-      stopSpeech();
-      return;
-    }
-    const cur = scenes[sceneIdx];
-    if (cur) speakScene(cur, speed);
-    return () => stopSpeech();
-  }, [playing, sceneIdx, voiceOn, speed]);
-
-  // Progress ticker
-  useEffect(() => {
-    if (!playing) {
-      if (timerRef.current) window.clearInterval(timerRef.current);
-      return;
-    }
-    const cur = scenes[sceneIdx];
-    const target = (cur?.durationSec || 12) / speed;
-    timerRef.current = window.setInterval(() => {
-      setElapsedInScene((prev) => {
-        if (prev + 0.1 >= target) {
-          if (sceneIdx < scenes.length - 1) {
-            setSceneIdx((i) => i + 1);
-            return 0;
-          } else {
-            setPlaying(false);
-            return target;
-          }
-        }
-        return prev + 0.1;
+      const res = await api.generateLessonVideo({
+        lesson_id: lesson.id,
+        course: lesson.course,
+        topic: lesson.topic,
       });
-    }, 100);
-    return () => {
-      if (timerRef.current) window.clearInterval(timerRef.current);
-    };
-  }, [playing, sceneIdx, speed, scenes]);
-
-  const cur = scenes[sceneIdx] || scenes[0];
-  const sceneTarget = (cur?.durationSec || 12) / speed;
-  const scenePct = Math.min(100, Math.round((elapsedInScene / Math.max(0.1, sceneTarget)) * 100));
+      const cacheBust = `?v=${Date.now()}`;
+      setLocalVideo({
+        id: res.id,
+        url: `${res.url}${cacheBust}`,
+        poster: res.poster ? `${res.poster}${cacheBust}` : '',
+        duration_sec: res.duration_sec,
+        size_kb: res.size_kb,
+      });
+      toast(`已生成 720p 真人级配音精讲短视频（${res.duration_sec}s · ${res.size_kb} KB）`, 'ok');
+      onVideoGenerated?.();
+    } catch (e: any) {
+      toast(e.message || '视频渲染失败', 'warn');
+    } finally {
+      setRendering(false);
+    }
+  };
 
   return (
-    <div className="rounded-[22px] border border-[var(--line)] bg-[var(--surface)] p-5 shadow-[var(--shadow-1)] space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
+    <div className="rounded-[22px] border border-[var(--line)] bg-[var(--surface)] p-5 shadow-[var(--shadow-1)] space-y-3.5">
+      {/* Studio Header Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5">
           <span
-            className="w-7 h-7 rounded-full flex items-center justify-center"
+            className="w-8 h-8 rounded-full flex items-center justify-center shrink-0"
             style={{ background: 'var(--zone-tint)', color: 'var(--zone-deep)' }}
           >
             <Film className="w-4 h-4" />
           </span>
           <div>
-            <div className="text-sm font-bold text-[var(--text)] flex items-center gap-1.5">
-              <span>AI 自动生成 · 90 秒动态微课短视频</span>
+            <div className="text-sm font-bold text-[var(--text)] flex flex-wrap items-center gap-1.5">
+              <span>精讲短视频 · 720p HD 广播级神经配音</span>
               <span
-                className="px-2 py-0.5 rounded-full text-[10px] font-semibold"
+                className="px-2 py-0.5 rounded-full text-[10px] font-semibold inline-flex items-center gap-1"
                 style={{ background: 'var(--dio-mint-tint)', color: 'var(--dio-mint-deep)' }}
               >
-                全单元通用 · 支持语音讲解
+                <Volume2 className="w-3 h-3" />
+                22kHz 真人质感女声 · 同步字幕 · 5 幕动态图解
               </span>
             </div>
-            <div className="text-[11px] text-[var(--text-muted)]">
-              免流量瞬时播放：自动将本讲机制、双语词、高清课件图与考场骨架编排为 5 幕动态短视频
+            <div className="text-[11px] text-[var(--text-muted)] mt-0.5">
+              真正预渲染 H.264 MP4 精讲视频（内置柔和环境配乐、课件原图缩放、易混红蓝对撞与考场骨架），彻底告别机械朗读。
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 text-xs">
-          <button
-            type="button"
-            onClick={() => setVoiceOn((v) => !v)}
-            className="px-2.5 py-1 rounded-full border border-[var(--line-mid)] bg-[var(--bg-soft)] text-[var(--text-secondary)] cursor-pointer inline-flex items-center gap-1"
-            title="开关中文语音旁白"
-          >
-            {voiceOn ? <Volume2 className="w-3.5 h-3.5" style={{ color: 'var(--dio-mint-deep)' }} /> : <VolumeX className="w-3.5 h-3.5" />}
-            {voiceOn ? '旁白开' : '静音'}
-          </button>
-          <button
-            type="button"
-            onClick={() => setSpeed((s) => (s === 1 ? 1.25 : s === 1.25 ? 1.5 : 1))}
-            className="px-2.5 py-1 rounded-full border border-[var(--line-mid)] bg-[var(--bg-soft)] font-mono text-[11px] text-[var(--text-secondary)] cursor-pointer"
-          >
-            {speed}x
-          </button>
-        </div>
-      </div>
-
-      {/* 16:9 Motion Stage */}
-      <div
-        className="relative w-full aspect-video rounded-2xl overflow-hidden border border-[var(--line-mid)] shadow-[var(--shadow-2)] flex flex-col justify-between p-5 sm:p-8 select-none"
-        style={{
-          background:
-            'radial-gradient(65% 80% at 15% 10%, rgba(79,191,166,0.22), transparent 65%), radial-gradient(60% 70% at 88% 90%, rgba(240,139,126,0.22), transparent 65%), #181615',
-          color: '#F6F1EC',
-        }}
-      >
-        {/* Top Story Progress Bars */}
-        <div className="flex items-center gap-1.5 z-10">
-          {scenes.map((sc, i) => (
-            <button
-              key={sc.id}
-              type="button"
-              onClick={() => {
-                setSceneIdx(i);
-                setElapsedInScene(0);
-              }}
-              className="flex-1 h-1.5 rounded-full bg-white/20 overflow-hidden cursor-pointer"
-              title={sc.title}
-            >
-              <div
-                className="h-full rounded-full transition-all duration-100"
-                style={{
-                  width: i < sceneIdx ? '100%' : i === sceneIdx ? `${scenePct}%` : '0%',
-                  background: '#63D9BC',
-                }}
-              />
-            </button>
-          ))}
-        </div>
-
-        {/* Center Choreographed Motion Content */}
-        <div key={`${lesson.id}-${cur.id}`} className="my-auto py-3 z-10 animate-rise space-y-3 overflow-y-auto max-h-[74%]">
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 text-[11px] font-mono tracking-wider text-[#88D0EE]">
-            <Sparkles className="w-3 h-3 text-[#F7D25E]" />
-            {cur.tag}
-          </div>
-
-          <h4 className="text-xl sm:text-2xl font-bold leading-snug text-white" style={{ fontFamily: 'var(--font-display)' }}>
-            {cur.title}
-          </h4>
-
-          {cur.kind === 'intro' && (
-            <div className="text-sm sm:text-base text-[#E6DDD5] leading-relaxed max-w-2xl">
-              <MathText text={lesson.plain_summary} />
-            </div>
-          )}
-
-          {cur.kind === 'points' && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs sm:text-sm">
-              {lesson.bilingual_key_points.slice(0, 4).map((pt, idx) => (
-                <div
-                  key={idx}
-                  className="p-3 rounded-xl bg-white/8 border border-white/12 text-[#EFE8E1] leading-relaxed"
+        {/* Speed & Download Controls */}
+        {activeVideo && (
+          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+            <div className="inline-flex items-center rounded-full border border-[var(--line-mid)] bg-[var(--bg-soft)] p-0.5">
+              {SPEEDS.map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  onClick={() => applySpeed(s)}
+                  className="px-2 py-0.5 rounded-full font-mono text-[11px] cursor-pointer transition-colors"
+                  style={
+                    speed === s
+                      ? { background: 'var(--zone-deep)', color: 'var(--dio-white)', fontWeight: 700 }
+                      : { color: 'var(--text-muted)' }
+                  }
                 >
-                  <span className="font-mono text-[#63D9BC] font-bold mr-1.5">0{idx + 1}</span>
-                  <MathText text={pt} />
-                </div>
+                  {s}x
+                </button>
               ))}
             </div>
-          )}
-
-          {cur.kind === 'slide' && slides[0] && (
-            <div className="flex flex-col sm:flex-row items-center gap-4">
-              <div className="w-full sm:w-3/5 rounded-xl overflow-hidden border border-white/15 bg-black">
-                <img
-                  src={slides[0].url}
-                  alt={slides[0].caption}
-                  className="w-full max-h-48 object-contain transition-transform duration-[8000ms] ease-out"
-                  style={{ transform: playing ? 'scale(1.07)' : 'scale(1)' }}
-                />
-              </div>
-              <div className="w-full sm:w-2/5 text-xs text-[#DDD3CA] leading-relaxed">
-                {slides[0].ocr_snippet || slides[0].caption}
-              </div>
-            </div>
-          )}
-
-          {cur.kind === 'trap' && lesson.confusable_pairs[0] && (
-            <div className="p-4 rounded-2xl bg-[#331F1B]/90 border border-[#FFA494]/40 space-y-2 text-xs sm:text-sm">
-              <div className="font-bold text-[#FFA494]">
-                <MathText text={lesson.confusable_pairs[0].a} /> <span className="mx-2 text-white/60">VS</span>{' '}
-                <MathText text={lesson.confusable_pairs[0].b} />
-              </div>
-              <div className="text-[#F4EFEA] leading-relaxed">
-                <MathText text={lesson.confusable_pairs[0].diff} />
-              </div>
-            </div>
-          )}
-
-          {cur.kind === 'template' && (
-            <div className="p-4 rounded-2xl bg-[#16302A]/90 border border-[#63D9BC]/40 text-sm text-[#EAF6EF] leading-relaxed">
-              <MathText text={lesson.exam_template} />
-            </div>
-          )}
-        </div>
-
-        {/* Bottom Cinema Controls */}
-        <div className="flex items-center justify-between gap-3 pt-2 border-t border-white/10 z-10 text-xs">
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                if (!playing && sceneIdx === scenes.length - 1 && elapsedInScene >= sceneTarget - 0.2) {
-                  setSceneIdx(0);
-                  setElapsedInScene(0);
-                }
-                setPlaying((p) => !p);
-              }}
-              className="px-4 py-1.5 rounded-full font-semibold inline-flex items-center gap-1.5 cursor-pointer transition hover:brightness-110"
-              style={{ background: '#63D9BC', color: '#141210' }}
+            <a
+              href={activeVideo.url}
+              download={`${lesson.course}-${lesson.topic}.mp4`}
+              className="px-2.5 py-1 rounded-full border border-[var(--line-mid)] bg-[var(--bg-soft)] text-[11px] font-medium text-[var(--text-secondary)] hover:border-[var(--zone-deep)] inline-flex items-center gap-1"
+              title="下载 MP4 到本地或手机离线刷"
             >
-              {playing ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-              {playing ? '暂停播放' : '播放动画短视频'}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setSceneIdx(0);
-                setElapsedInScene(0);
-                setPlaying(true);
-              }}
-              className="p-1.5 rounded-full bg-white/10 hover:bg-white/20 text-white cursor-pointer"
-              title="重头播放"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-            </button>
+              <Download className="w-3 h-3" />
+              保存 MP4
+            </a>
+            {canGenerateVideo && (
+              <button
+                type="button"
+                disabled={rendering}
+                onClick={handleGenerate}
+                className="px-2.5 py-1 rounded-full border border-[var(--line-mid)] bg-[var(--bg-soft)] text-[11px] text-[var(--text-muted)] hover:text-[var(--text)] inline-flex items-center gap-1 cursor-pointer"
+                title="修改微课内容后重新渲染最新 MP4"
+              >
+                <RefreshCw className={`w-3 h-3 ${rendering ? 'animate-spin' : ''}`} />
+                {rendering ? '渲染中...' : '重绘'}
+              </button>
+            )}
           </div>
-
-          <div className="flex items-center gap-1.5 font-mono text-[11px] text-white/75">
-            <button
-              type="button"
-              onClick={() => {
-                setSceneIdx((i) => Math.max(0, i - 1));
-                setElapsedInScene(0);
-              }}
-              className="p-1 rounded-full bg-white/10 hover:bg-white/20 cursor-pointer"
-            >
-              <ChevronLeft className="w-3.5 h-3.5" />
-            </button>
-            <span>
-              {sceneIdx + 1} / {scenes.length}
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                setSceneIdx((i) => Math.min(scenes.length - 1, i + 1));
-                setElapsedInScene(0);
-              }}
-              className="p-1 rounded-full bg-white/10 hover:bg-white/20 cursor-pointer"
-            >
-              <ChevronRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
+        )}
       </div>
+
+      {/* 16:9 Native HTML5 MP4 Theater */}
+      {activeVideo ? (
+        <div className="space-y-2.5">
+          <div className="video-stage">
+            <video
+              key={activeVideo.url}
+              ref={videoRef}
+              src={activeVideo.url}
+              poster={activeVideo.poster || undefined}
+              controls
+              playsInline
+              preload="metadata"
+              onLoadedMetadata={() => {
+                if (videoRef.current) videoRef.current.playbackRate = speed;
+              }}
+              className="w-full h-full object-contain bg-[#111312]"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-muted)] px-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {['01 破题速览', '02 核心得分卡', '03 课件原图', '04 易混对撞', '05 考场骨架'].map((ch) => (
+                <span
+                  key={ch}
+                  className="px-2 py-0.5 rounded-full bg-[var(--bg-soft)] border border-[var(--line)] text-[var(--text-secondary)]"
+                >
+                  {ch}
+                </span>
+              ))}
+            </div>
+            <span className="font-mono tabular-nums">
+              {activeVideo.duration_sec ? `${Math.round(activeVideo.duration_sec)}s · ` : ''}
+              {activeVideo.size_kb ? `${(activeVideo.size_kb / 1024).toFixed(1)} MB · ` : ''}
+              720p H.264
+            </span>
+          </div>
+        </div>
+      ) : (
+        /* Brand-new custom next-semester unit: on-demand studio MP4 render prompt */
+        <div
+          className="relative w-full aspect-video rounded-2xl border border-[var(--line-mid)] flex flex-col items-center justify-center text-center p-6 space-y-4"
+          style={{
+            background:
+              'radial-gradient(65% 80% at 15% 10%, rgba(79,191,166,0.22), transparent 65%), radial-gradient(60% 70% at 88% 90%, rgba(240,139,126,0.18), transparent 65%), #151716',
+            color: '#F6F1EC',
+          }}
+        >
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 text-xs font-mono text-[#63D9BC]">
+            <Sparkles className="w-3.5 h-3.5" />
+            自定义新课程单元 · 支持一键合成 720p 真人配音短视频
+          </span>
+          <div className="text-xl font-bold text-white" style={{ fontFamily: 'var(--font-display)' }}>
+            《{lesson.topic}》精讲短视频尚未生成
+          </div>
+          <p className="text-xs text-white/75 max-w-md leading-relaxed">
+            {canGenerateVideo
+              ? '点击下方按钮，桌面端将调用本地 22kHz 神经网络女声与 FFmpeg 动效引擎，约 20 秒内为本单元生成带字幕、配乐和课件图的完整 720p MP4 视频。'
+              : '请在 Windows 桌面版 UniSprint Studio 中点击生成本地 720p 真人配音 MP4 视频，或在下方直接观看/嵌入 B站高赞中文精讲短视频。'}
+          </p>
+          {canGenerateVideo && (
+            <button
+              type="button"
+              disabled={rendering}
+              onClick={handleGenerate}
+              className="dh-btn !min-h-[42px] !px-6"
+              style={{ background: '#63D9BC', color: '#111413' }}
+            >
+              <Sparkles className={`w-4 h-4 ${rendering ? 'animate-spin' : ''}`} />
+              {rendering ? '正在合成 720p 真人配音 MP4（约 20 秒）...' : '一键生成本单元真人配音 MP4 短视频'}
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 };

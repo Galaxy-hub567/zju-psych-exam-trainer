@@ -15,7 +15,7 @@ import { MathText } from '../components/MathText';
 import { QuestionRunner } from '../components/QuestionRunner';
 import { VideoLibraryPanel } from '../components/VideoLibraryPanel';
 import { VisualizerHost } from '../components/visualizers/VisualizerHost';
-import type { CourseItem, CourseName, CourseVideo, GlossaryTerm, MicroLesson, OverviewData, PastExamsPayload, Question, SlideItem } from '../types';
+import type { CourseItem, CourseName, CourseVideo, GeneratedVideoInfo, GlossaryTerm, MicroLesson, OverviewData, PastExamsPayload, Question, SlideItem } from '../types';
 
 interface LearnViewProps {
   courses: CourseItem[];
@@ -23,6 +23,8 @@ interface LearnViewProps {
   glossary: GlossaryTerm[];
   slides: SlideItem[];
   videos: CourseVideo[];
+  generatedVideos?: Record<string, GeneratedVideoInfo>;
+  canGenerateVideo?: boolean;
   overview: OverviewData | null;
   pastExams?: PastExamsPayload | null;
   selectedCourse: CourseName;
@@ -40,6 +42,8 @@ export const LearnView: React.FC<LearnViewProps> = ({
   glossary,
   slides,
   videos,
+  generatedVideos = {},
+  canGenerateVideo = false,
   overview,
   pastExams,
   selectedCourse,
@@ -201,7 +205,7 @@ export const LearnView: React.FC<LearnViewProps> = ({
                   { key: 'core' as const, label: '① 核心机制与防混', icon: <BookOpen className="w-3.5 h-3.5" /> },
                   {
                     key: 'visuals' as const,
-                    label: `② 短视频 · 交互模拟 · 课件 (1动画+${topicVideosCount}精选 / ${topicSlides.length}图)`,
+                    label: `② 精讲MP4 · B站短视频 · 课件 (${(curLesson && generatedVideos[curLesson.id] ? '1精讲+' : '')}${topicVideosCount}B站 / ${topicSlides.length}图)`,
                     icon: <ImageIcon className="w-3.5 h-3.5" />,
                   },
                   { key: 'template' as const, label: '③ 考场骨架与例题', icon: <Target className="w-3.5 h-3.5" /> },
@@ -341,6 +345,9 @@ export const LearnView: React.FC<LearnViewProps> = ({
                   videos={videos}
                   lesson={curLesson}
                   slides={topicSlides}
+                  generatedVideo={generatedVideos[curLesson.id] || null}
+                  canGenerateVideo={canGenerateVideo}
+                  onVideoGenerated={onRefresh}
                   onRefreshVideos={onRefresh}
                 />
 

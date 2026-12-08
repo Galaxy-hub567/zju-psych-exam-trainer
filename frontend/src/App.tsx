@@ -28,6 +28,7 @@ import type {
   CourseItem,
   CourseName,
   CourseVideo,
+  GeneratedVideoInfo,
   GlossaryTerm,
   MicroLesson,
   OverviewData,
@@ -99,6 +100,7 @@ export default function App() {
 
   const [courses, setCourses] = useState<CourseItem[]>([]);
   const [videos, setVideos] = useState<CourseVideo[]>([]);
+  const [generatedVideos, setGeneratedVideos] = useState<Record<string, GeneratedVideoInfo>>({});
   const [runtime, setRuntime] = useState<RuntimeInfo | null>(null);
   const [installPromptEvent, setInstallPromptEvent] = useState<any>(null);
   const [selectedSemester, setSelectedSemester] = useState<string>('全部学期');
@@ -186,7 +188,7 @@ export default function App() {
 
   const loadAll = useCallback(async () => {
     try {
-      const [ov, ls, gl, sl, pe, cs, srs, st, cr, vd, rt] = await Promise.all([
+      const [ov, ls, gl, sl, pe, cs, srs, st, cr, vd, rt, gv] = await Promise.all([
         api.getOverview(),
         api.getMicroLessons(),
         api.getGlossary(),
@@ -198,6 +200,7 @@ export default function App() {
         api.getCourses(),
         api.getVideos(),
         api.getRuntime().catch(() => null),
+        api.getGeneratedVideos().catch(() => ({})),
       ]);
 
       // Cold-start auto-recovery if Render ephemeral DB was reset while browser still holds backup
@@ -234,6 +237,7 @@ export default function App() {
                 setStars(st2);
                 setCourses(cr);
                 setVideos(vd);
+                setGeneratedVideos(gv);
                 setRuntime(rt);
                 setLoadError(null);
                 setInitialLoading(false);
@@ -255,6 +259,7 @@ export default function App() {
       setStars(st);
       setCourses(cr);
       setVideos(vd);
+      setGeneratedVideos(gv);
       setRuntime(rt);
       setLoadError(null);
       setInitialLoading(false);
@@ -273,7 +278,7 @@ export default function App() {
 
   const refreshDynamicState = useCallback(async () => {
     try {
-      const [ov, gl, srs, st, cr, vd, ls, pe, sl] = await Promise.all([
+      const [ov, gl, srs, st, cr, vd, ls, pe, sl, gv] = await Promise.all([
         api.getOverview(),
         api.getGlossary(),
         api.getSrsDue(),
@@ -283,6 +288,7 @@ export default function App() {
         api.getMicroLessons(),
         api.getPastExams(),
         api.getSlides(),
+        api.getGeneratedVideos().catch(() => ({})),
       ]);
       setOverview(ov);
       setGlossary(gl);
@@ -293,6 +299,7 @@ export default function App() {
       setLessons(ls);
       setPastExams(pe);
       setSlides(sl);
+      setGeneratedVideos(gv);
       mirrorProgressToLocal();
     } catch {
       // ignore transient error
@@ -772,6 +779,8 @@ export default function App() {
                 glossary={glossary}
                 slides={slides}
                 videos={videos}
+                generatedVideos={generatedVideos}
+                canGenerateVideo={Boolean(runtime?.capabilities?.video_gen)}
                 overview={overview}
                 pastExams={pastExams}
                 selectedCourse={selectedCourse}
@@ -824,6 +833,7 @@ export default function App() {
                 lessons={lessons}
                 slides={slides}
                 videos={videos}
+                generatedVideos={generatedVideos}
                 runtime={runtime}
                 onRefreshAll={refreshDynamicState}
                 onOpenCourse={openLesson}

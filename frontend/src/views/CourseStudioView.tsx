@@ -15,13 +15,14 @@ import {
 import { api } from '../api';
 import { useToast } from '../components/Toast';
 import { VideoLibraryPanel } from '../components/VideoLibraryPanel';
-import type { AccentKind, CourseItem, CourseVideo, MicroLesson, RuntimeInfo, SlideItem } from '../types';
+import type { AccentKind, CourseItem, CourseVideo, GeneratedVideoInfo, MicroLesson, RuntimeInfo, SlideItem } from '../types';
 
 interface CourseStudioViewProps {
   courses: CourseItem[];
   lessons: MicroLesson[];
   slides?: SlideItem[];
   videos: CourseVideo[];
+  generatedVideos?: Record<string, GeneratedVideoInfo>;
   runtime?: RuntimeInfo | null;
   onRefreshAll: () => void;
   onOpenCourse: (course: string, topic: string) => void;
@@ -53,6 +54,7 @@ export const CourseStudioView: React.FC<CourseStudioViewProps> = ({
   lessons,
   slides = [],
   videos,
+  generatedVideos = {},
   runtime,
   onRefreshAll,
   onOpenCourse,
@@ -768,6 +770,9 @@ export const CourseStudioView: React.FC<CourseStudioViewProps> = ({
             videos={videos}
             lesson={selectedVideoLesson}
             slides={selectedVideoSlides}
+            generatedVideo={selectedVideoLesson ? generatedVideos[selectedVideoLesson.id] || null : null}
+            canGenerateVideo={Boolean(runtime?.capabilities?.video_gen)}
+            onVideoGenerated={onRefreshAll}
             onRefreshVideos={onRefreshAll}
           />
         </div>
