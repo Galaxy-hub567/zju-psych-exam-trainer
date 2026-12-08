@@ -120,11 +120,15 @@ export const AiTutorDrawer: React.FC<AiTutorDrawerProps> = ({
       if (res.interaction_id) setInteractionId(res.interaction_id);
       setMessages((prev) => [...prev, { role: 'assistant', text: res.reply }]);
     } catch (e: any) {
+      const msg = e.message || '调用失败';
+      const needKeyHint = !hasReadyKey || /401|403|api key/i.test(msg);
       setMessages((prev) => [
         ...prev,
         {
           role: 'assistant',
-          text: `⚠️ ${e.message || '调用失败'}。如果你正在线上使用 Render 且未在后台配置环境变量 \`GEMINI_API_KEY\`，请点击右上角 ⚙ 齿轮粘贴你的 Gemini API Key。`,
+          text: needKeyHint
+            ? `⚠️ ${msg}。请点击右上角 ⚙ 齿轮粘贴你的 Gemini API Key。`
+            : `⚠️ ${msg}`,
         },
       ]);
       if (!hasReadyKey) setShowSettings(true);

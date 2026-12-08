@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 import urllib.error
 import urllib.request
 from typing import Any
@@ -71,52 +72,92 @@ def call_gemini(
     base_url: str | None = None,
     timeout: int = 45,
 ) -> dict[str, Any]:
-    """Call Gemini Interactions API via Python stdlib urllib.request (zero external deps)."""
+    """Call Gemini Interactions API via Python stdlib urllib.request with automatic 503 retry & fallback."""
     chosen_model = (model or DEFAULT_MODEL).strip() or DEFAULT_MODEL
     chosen_model = MODEL_ALIASES.get(chosen_model, chosen_model)
     root = (base_url or os.environ.get("GEMINI_BASE_URL") or "https://generativelanguage.googleapis.com").strip().rstrip("/")
     endpoint = f"{root}/v1beta/interactions"
 
-    payload: dict[str, Any] = {
-        "model": chosen_model,
-        "system_instruction": system_instruction,
-        "input": user_input,
-    }
-    if previous_interaction_id:
-        payload["previous_interaction_id"] = previous_interaction_id
+    # Build automatic retry + fallback sequence for temporary 503 high-demand spikes
+    fallback_chain = [chosen_model]
+    if chosen_model != "gemini-3.5-flash-lite":
+        fallback_chain.append("gemini-3.5-flash-lite")
+    elif chosen_model != "gemini-3.8-flash":
+        fallback_chain.append("gemini-3.8-flash")
 
-    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    req = urllib.request.Request(
-        endpoint,
-        data=data,
-        method="POST",
-        headers={
-            "Content-Type": "application/json",
-            "x-goog-api-key": api_key,
-        },
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            parsed = json.loads(resp.read().decode("utf-8"))
-            text = extract_interaction_text(parsed)
-            return {
-                "ok": True,
-                "interaction_id": parsed.get("id", ""),
-                "model": chosen_model,
-                "text": text or "（模型未返回文本内容，请重试）",
+    last_status = 502
+    last_msg = "未知错误"
+
+    for idx, cur_model in enumerate(fallback_chain):
+        # Retry primary model once on transient 503 before switching to fallback model
+        attempts = 2 if idx == 0 else 1
+        for attempt in range(attempts):
+            payload: dict[str, Any] = {
+                "model": cur_model,
+                "system_instruction": system_instruction,
+                "input": user_input,
             }
-    except urllib.error.HTTPError as exc:
-        err_body = exc.read().decode("utf-8", errors="replace")
-        try:
-            err_json = json.loads(err_body)
-            msg = err_json.get("error", {}).get("message") or err_body[:240]
-        except Exception:
-            msg = err_body[:240]
-        if exc.code == 429 and "free tier" in msg.lower() and "limit: 0" in msg.lower():
-            msg = f"模型 {chosen_model} 仅限付费层使用（免费 Key 额度为 0），请在右上角⚙设置中切换为「Gemini 3.8 Flash」或「Gemini 3.5 Flash-Lite」即可免费使用！"
-        return {"ok": False, "status": exc.code, "error": f"Gemini API HTTP {exc.code}: {msg}"}
-    except Exception as exc:
-        return {"ok": False, "status": 502, "error": f"调用 Gemini API 失败：{exc}"}
+            # Only preserve previous_interaction_id when staying on the same primary model
+            if previous_interaction_id and idx == 0:
+                payload["previous_interaction_id"] = previous_interaction_id
+
+            data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            req = urllib.request.Request(
+                endpoint,
+                data=data,
+                method="POST",
+                headers={
+                    "Content-Type": "application/json",
+                    "x-goog-api-key": api_key,
+                },
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=timeout) as resp:
+                    parsed = json.loads(resp.read().decode("utf-8"))
+                    text = extract_interaction_text(parsed)
+                    if idx > 0 and text:
+                        text = f"（注：`{chosen_model}` 当前高峰拥堵，已自动无缝切换至 `{cur_model}` 为你解答）\n\n{text}"
+                    return {
+                        "ok": True,
+                        "interaction_id": parsed.get("id", ""),
+                        "model": cur_model,
+                        "text": text or "（模型未返回文本内容，请重试）",
+                    }
+            except urllib.error.HTTPError as exc:
+                err_body = exc.read().decode("utf-8", errors="replace")
+                try:
+                    err_json = json.loads(err_body)
+                    msg = err_json.get("error", {}).get("message") or err_body[:240]
+                except Exception:
+                    msg = err_body[:240]
+                last_status = exc.code
+                last_msg = msg
+                # On transient 503/500/502/504 overload, back off briefly and retry or fall back
+                if exc.code in (500, 502, 503, 504):
+                    if attempt + 1 < attempts:
+                        time.sleep(0.9)
+                        continue
+                    break  # move to fallback model
+                # On 429 paid-only model limit=0, return clear Chinese guidance immediately
+                if exc.code == 429 and "free tier" in msg.lower() and "limit: 0" in msg.lower():
+                    msg = f"模型 {cur_model} 仅限付费层使用（免费 Key 额度为 0），请在右上角⚙设置中切换为「Gemini 3.8 Flash」或「Gemini 3.5 Flash-Lite」即可免费使用！"
+                    return {"ok": False, "status": 429, "error": f"Gemini API HTTP 429: {msg}"}
+                return {"ok": False, "status": exc.code, "error": f"Gemini API HTTP {exc.code}: {msg}"}
+            except Exception as exc:
+                last_status = 502
+                last_msg = str(exc)
+                if attempt + 1 < attempts:
+                    time.sleep(0.6)
+                    continue
+                break
+
+    if last_status == 503:
+        return {
+            "ok": False,
+            "status": 503,
+            "error": f"Google 官方接口短时高负载拥堵（HTTP 503），已自动重试并尝试备用模型仍较繁忙，请稍等 5–10 秒后再发一次即可（你的 API Key 配置完全正确）。",
+        }
+    return {"ok": False, "status": last_status, "error": f"Gemini API HTTP {last_status}: {last_msg}"}
 
 
 def parse_json_block(text: str) -> dict[str, Any] | None:
