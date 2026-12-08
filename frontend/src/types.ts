@@ -138,6 +138,20 @@ export interface SnapshotItem {
   question_count: number;
 }
 
+export interface PastExamBlock {
+  type: 'heading' | 'text' | 'image' | 'divider';
+  text?: string;
+  url?: string;
+  caption?: string;
+  page?: number;
+}
+
+export interface PastExamImage {
+  url: string;
+  caption: string;
+  page?: number;
+}
+
 export interface PastExamArchive {
   id: string;
   course: CourseName;
@@ -146,6 +160,9 @@ export interface PastExamArchive {
   structure_summary: string;
   highlights: string[];
   char_count: number;
+  image_count?: number;
+  images?: PastExamImage[];
+  blocks?: PastExamBlock[];
   content: string;
 }
 
@@ -156,5 +173,6 @@ export interface PastExamsPayload {
   stats: {
     archive_count: number;
     real_question_count: number;
+    total_images?: number;
   };
 }

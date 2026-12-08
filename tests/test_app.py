@@ -323,11 +323,19 @@ class TrainerBackendTest(unittest.TestCase):
         status, pe = self._req("GET", "/api/past-exams")
         self.assertEqual(status, 200)
         self.assertEqual(len(pe["archives"]), 7)
+        self.assertEqual(pe["stats"]["total_images"], 29)
+        self.assertEqual(sum(a.get("image_count", 0) for a in pe["archives"]), 29)
         self.assertGreater(len(pe["questions"]), 50)
         for q in pe["questions"]:
             self._assert_no_secrets(q)
             self.assertFalse(q.get("blind_test", False))
             self.assertIn(q["source"]["kind"], ("历史题面", "回忆题整理", "根据旧题改编"))
+
+        # Verify an extracted past-exam image is served cleanly
+        img_url = f"{self.base_url}/static/past_exams/cog_2025_2026_p01_i01.png"
+        with urllib.request.urlopen(img_url, timeout=10) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertGreater(len(resp.read()), 1000)
 
 
 if __name__ == "__main__":

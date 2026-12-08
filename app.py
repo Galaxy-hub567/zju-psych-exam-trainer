@@ -739,6 +739,7 @@ class TrainerHandler(BaseHTTPRequestHandler):
                 "stats": {
                     "archive_count": len(arc_data.get("archives", [])),
                     "real_question_count": len(past_qs),
+                    "total_images": arc_data.get("total_images", sum(a.get("image_count", 0) for a in arc_data.get("archives", []))),
                 },
             })
 

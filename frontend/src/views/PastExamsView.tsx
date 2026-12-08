@@ -3,14 +3,19 @@ import {
   ArrowRight,
   Award,
   BookOpen,
+  ChevronLeft,
+  ChevronRight,
   FileText,
   Flame,
+  Image as ImageIcon,
   ListChecks,
   Search,
   Sparkles,
+  X,
+  ZoomIn,
 } from 'lucide-react';
 import { QuestionRunner } from '../components/QuestionRunner';
-import type { CourseName, GlossaryTerm, PastExamsPayload, Question } from '../types';
+import type { CourseName, GlossaryTerm, PastExamBlock, PastExamsPayload, Question } from '../types';
 
 interface PastExamsViewProps {
   data: PastExamsPayload | null;
@@ -39,6 +44,8 @@ export const PastExamsView: React.FC<PastExamsViewProps> = ({
   const [tab, setTab] = useState<'papers' | 'drill' | 'ranking'>(initialTab);
   const [selectedArchiveId, setSelectedArchiveId] = useState<string>(initialArchiveId || '');
   const [paperSearch, setPaperSearch] = useState('');
+  const [paperViewMode, setPaperViewMode] = useState<'full' | 'images'>('full');
+  const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
 
   const [kindFilter, setKindFilter] = useState<'all' | '历史题面' | '回忆题整理' | '根据旧题改编'>('all');
   const [topicFilter, setTopicFilter] = useState<string>('全部');
@@ -56,6 +63,11 @@ export const PastExamsView: React.FC<PastExamsViewProps> = ({
     if (initialTab) setTab(initialTab);
   }, [initialTab]);
 
+  useEffect(() => {
+    setPaperViewMode('full');
+    setLightboxIdx(null);
+  }, [selectedArchiveId, course]);
+
   const courseArchives = useMemo(
     () => (data?.archives || []).filter((a) => a.course === course),
     [data, course]
@@ -65,6 +77,27 @@ export const PastExamsView: React.FC<PastExamsViewProps> = ({
     () => courseArchives.find((a) => a.id === selectedArchiveId) || courseArchives[0] || null,
     [courseArchives, selectedArchiveId]
   );
+
+  const archiveImages = activeArchive?.images || [];
+
+  useEffect(() => {
+    if (lightboxIdx === null) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLightboxIdx(null);
+      else if (e.key === 'ArrowLeft' && archiveImages.length > 1) {
+        setLightboxIdx((i) => (i === null ? null : (i - 1 + archiveImages.length) % archiveImages.length));
+      } else if (e.key === 'ArrowRight' && archiveImages.length > 1) {
+        setLightboxIdx((i) => (i === null ? null : (i + 1) % archiveImages.length));
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [lightboxIdx, archiveImages.length]);
+
+  const openLightboxByUrl = (url: string) => {
+    const idx = archiveImages.findIndex((im) => im.url === url);
+    setLightboxIdx(idx >= 0 ? idx : 0);
+  };
 
   const courseQuestions = useMemo(() => {
     const qs = (data?.questions || []).filter((q) => q.course === course);
@@ -99,12 +132,22 @@ export const PastExamsView: React.FC<PastExamsViewProps> = ({
 
   const maxRankCount = Math.max(1, rankedTopics[0]?.count || 1);
 
-  const filteredLines = useMemo(() => {
+  const displayBlocks = useMemo<PastExamBlock[]>(() => {
     if (!activeArchive) return [];
-    const lines = activeArchive.content.split('\n');
+    const baseBlocks: PastExamBlock[] =
+      activeArchive.blocks && activeArchive.blocks.length > 0
+        ? activeArchive.blocks
+        : activeArchive.content.split('\n').map((ln) => ({
+            type: ln.trim() === '---' ? 'divider' : 'text',
+            text: ln,
+          }));
     const q = paperSearch.trim().toLowerCase();
-    if (!q) return lines;
-    return lines.filter((ln) => ln.toLowerCase().includes(q));
+    if (!q) return baseBlocks;
+    return baseBlocks.filter((b) => {
+      if (b.type === 'image') return (b.caption || '').toLowerCase().includes(q);
+      if (b.type === 'divider') return false;
+      return (b.text || '').toLowerCase().includes(q);
+    });
   }, [activeArchive, paperSearch]);
 
   const zc = course === '认知心理学' ? 'zone-cog' : course === '发展心理学' ? 'zone-dev' : 'zone-mea';
@@ -118,15 +161,15 @@ export const PastExamsView: React.FC<PastExamsViewProps> = ({
             <div className="inline-flex items-center gap-1.5 text-xs font-semibold" style={{ color: 'var(--dio-amber-deep)' }}>
               <Award className="w-4 h-4" />
               <span>
-                历年真题核心档案馆 · {data?.stats.archive_count ?? 7} 套历年原卷/回忆卷 ·{' '}
-                {data?.stats.real_question_count ?? 0} 道真题及改编题
+                历年真题核心档案馆 · {data?.stats.archive_count ?? 7} 套原卷（含 {data?.stats.total_images ?? 29} 张原卷插图）·{' '}
+                {data?.stats.real_question_count ?? 0} 道真题直刷
               </span>
             </div>
             <h1 className="text-xl font-bold text-[var(--text)] mt-1" style={{ fontFamily: 'var(--font-display)' }}>
-              历年真题原卷精读与高频复考直刷
+              历年真题图文原卷精读与高频复考直刷
             </h1>
             <p className="text-xs text-[var(--text-muted)] mt-1">
-              直接查阅 2021–2026 各学期原卷/回忆卷全文，或按真题年份与出题来源逐题实战演练。
+              完整内嵌 2021–2026 各学期原卷文本与全部 29 张原始实验图 / 对比表 / 数据图，点击插图可全屏放大。
             </p>
           </div>
 
@@ -157,7 +200,7 @@ export const PastExamsView: React.FC<PastExamsViewProps> = ({
         <div className="pt-3 border-t border-[var(--line)] flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap gap-2">
             {[
-              { key: 'papers' as const, label: `① 历年原卷全览 (${courseArchives.length} 套)`, icon: <FileText className="w-3.5 h-3.5" /> },
+              { key: 'papers' as const, label: `① 历年图文原卷 (${courseArchives.length} 套)`, icon: <FileText className="w-3.5 h-3.5" /> },
               { key: 'drill' as const, label: `② 历年真题逐题直刷 (${courseQuestions.length} 题)`, icon: <ListChecks className="w-3.5 h-3.5" /> },
               { key: 'ranking' as const, label: `③ 高频复考考点榜`, icon: <Flame className="w-3.5 h-3.5" /> },
             ].map((t) => {
@@ -192,7 +235,7 @@ export const PastExamsView: React.FC<PastExamsViewProps> = ({
         </div>
       </div>
 
-      {/* Tab 1: Verbatim Past Exam Papers */}
+      {/* Tab 1: Verbatim Past Exam Papers with Inline Figures */}
       {tab === 'papers' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start animate-rise">
           <div className="lg:col-span-4 space-y-3">
@@ -210,16 +253,25 @@ export const PastExamsView: React.FC<PastExamsViewProps> = ({
                       : { background: 'var(--surface)', borderColor: 'var(--line)', boxShadow: 'var(--shadow-1)' }
                   }
                 >
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <span
                       className="px-2.5 py-0.5 rounded-full text-[11px] font-mono font-semibold"
                       style={{ background: 'var(--dio-amber-tint)', color: 'var(--dio-amber-deep)' }}
                     >
                       {arc.year_label}
                     </span>
-                    <span className="text-[11px] text-[var(--text-muted)] font-mono tabular-nums">
-                      {arc.char_count} 字
-                    </span>
+                    <div className="flex items-center gap-1.5 text-[11px] font-mono tabular-nums">
+                      {(arc.image_count || 0) > 0 && (
+                        <span
+                          className="px-2 py-0.5 rounded-full font-semibold inline-flex items-center gap-1"
+                          style={{ background: 'var(--zone-deep)', color: 'var(--dio-white)' }}
+                        >
+                          <ImageIcon className="w-3 h-3" />
+                          含 {arc.image_count} 图
+                        </span>
+                      )}
+                      <span className="text-[var(--text-muted)]">{arc.char_count} 字</span>
+                    </div>
                   </div>
                   <div className="text-sm font-bold text-[var(--text)] leading-snug">{arc.title}</div>
                   <div className="text-xs text-[var(--text-secondary)]">{arc.structure_summary}</div>
@@ -246,44 +298,129 @@ export const PastExamsView: React.FC<PastExamsViewProps> = ({
                     <h2 className="text-base font-bold text-[var(--text)]">{activeArchive.title}</h2>
                     <div className="text-xs text-[var(--text-muted)] mt-0.5">{activeArchive.structure_summary}</div>
                   </div>
-                  <div className="relative w-full sm:w-56">
-                    <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      value={paperSearch}
-                      onChange={(e) => setPaperSearch(e.target.value)}
-                      placeholder="卷内关键词检索..."
-                      className="w-full pl-8 pr-3 py-1.5 rounded-full border border-[var(--line-mid)] bg-[var(--bg-soft)] text-xs text-[var(--text)] focus:outline-none focus:border-[var(--zone-deep)]"
-                    />
+                  <div className="flex flex-wrap items-center gap-2">
+                    {archiveImages.length > 0 && (
+                      <div className="inline-flex rounded-full border border-[var(--line-mid)] bg-[var(--bg-soft)] p-0.5 text-xs">
+                        <button
+                          type="button"
+                          onClick={() => setPaperViewMode('full')}
+                          className="px-3 py-1 rounded-full font-medium cursor-pointer transition-colors"
+                          style={
+                            paperViewMode === 'full'
+                              ? { background: 'var(--zone-deep)', color: 'var(--dio-white)' }
+                              : { color: 'var(--text-secondary)' }
+                          }
+                        >
+                          图文原貌
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPaperViewMode('images')}
+                          className="px-3 py-1 rounded-full font-medium cursor-pointer transition-colors inline-flex items-center gap-1"
+                          style={
+                            paperViewMode === 'images'
+                              ? { background: 'var(--zone-deep)', color: 'var(--dio-white)' }
+                              : { color: 'var(--text-secondary)' }
+                          }
+                        >
+                          <ImageIcon className="w-3 h-3" />
+                          仅看原卷插图 ({archiveImages.length})
+                        </button>
+                      </div>
+                    )}
+                    <div className="relative w-48">
+                      <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        value={paperSearch}
+                        onChange={(e) => setPaperSearch(e.target.value)}
+                        placeholder="卷内关键词检索..."
+                        className="w-full pl-8 pr-3 py-1.5 rounded-full border border-[var(--line-mid)] bg-[var(--bg-soft)] text-xs text-[var(--text)] focus:outline-none focus:border-[var(--zone-deep)]"
+                      />
+                    </div>
                   </div>
                 </div>
 
-                <div className="max-h-[65vh] overflow-y-auto pr-2 space-y-1.5 text-[13px] leading-relaxed text-[var(--text-secondary)] font-sans">
-                  {filteredLines.length === 0 ? (
-                    <div className="py-8 text-center text-xs text-[var(--text-muted)]">未匹配到包含 "{paperSearch}" 的行</div>
-                  ) : (
-                    filteredLines.map((ln, idx) => {
-                      if (ln.trim() === '---') {
-                        return <hr key={idx} className="my-3 border-[var(--line)]" />;
-                      }
-                      const isHeading = /^(一|二|三|四|五|六)、|^(第一|第二|第三)|^\d+[\.、]/.test(ln.trim());
-                      return (
-                        <div
-                          key={idx}
-                          className={
-                            isHeading
-                              ? 'font-semibold text-[var(--text)] pt-1.5'
-                              : ln.trim() === ''
-                              ? 'h-1.5'
-                              : ''
-                          }
-                        >
-                          {ln}
+                {paperViewMode === 'images' && archiveImages.length > 0 ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 max-h-[68vh] overflow-y-auto pr-1">
+                    {archiveImages.map((im, idx) => (
+                      <button
+                        key={im.url}
+                        type="button"
+                        onClick={() => setLightboxIdx(idx)}
+                        className="group text-left rounded-2xl border border-[var(--line)] bg-[var(--bg-soft)] overflow-hidden hover:border-[var(--zone-deep)] transition-all cursor-pointer shadow-[var(--shadow-1)]"
+                      >
+                        <div className="bg-white p-2 flex items-center justify-center min-h-[140px]">
+                          <img
+                            src={im.url}
+                            alt={im.caption}
+                            loading="lazy"
+                            className="max-h-52 w-auto object-contain group-hover:scale-[1.02] transition-transform"
+                          />
                         </div>
-                      );
-                    })
-                  )}
-                </div>
+                        <div className="p-3 flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)]">
+                          <span className="line-clamp-2">{im.caption}</span>
+                          <ZoomIn className="w-4 h-4 shrink-0 text-[var(--text-muted)] group-hover:text-[var(--zone-deep)]" />
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="max-h-[68vh] overflow-y-auto pr-2 space-y-2 text-[13.5px] leading-relaxed text-[var(--text-secondary)] font-sans">
+                    {displayBlocks.length === 0 ? (
+                      <div className="py-8 text-center text-xs text-[var(--text-muted)]">
+                        未匹配到包含 "{paperSearch}" 的内容
+                      </div>
+                    ) : (
+                      displayBlocks.map((b, idx) => {
+                        if (b.type === 'divider') {
+                          return (
+                            <div key={idx} className="flex items-center gap-3 py-2">
+                              <div className="flex-1 h-px bg-[var(--line)]" />
+                              {b.text && <span className="text-[11px] font-mono text-[var(--text-muted)]">{b.text}</span>}
+                              <div className="flex-1 h-px bg-[var(--line)]" />
+                            </div>
+                          );
+                        }
+                        if (b.type === 'image' && b.url) {
+                          return (
+                            <figure
+                              key={idx}
+                              className="my-3 rounded-2xl border border-[var(--line-mid)] bg-[var(--bg-soft)] overflow-hidden shadow-[var(--shadow-1)]"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => openLightboxByUrl(b.url!)}
+                                className="w-full bg-white p-3 flex items-center justify-center cursor-zoom-in group"
+                              >
+                                <img
+                                  src={b.url}
+                                  alt={b.caption || '历年原卷插图'}
+                                  loading="lazy"
+                                  className="max-h-[340px] w-auto object-contain transition-transform group-hover:scale-[1.01]"
+                                />
+                              </button>
+                              <figcaption className="px-3.5 py-2 border-t border-[var(--line)] flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
+                                <span>{b.caption}</span>
+                                <span className="inline-flex items-center gap-1 shrink-0" style={{ color: 'var(--zone-deep)' }}>
+                                  <ZoomIn className="w-3.5 h-3.5" /> 点击放大
+                                </span>
+                              </figcaption>
+                            </figure>
+                          );
+                        }
+                        if (b.type === 'heading') {
+                          return (
+                            <div key={idx} className="font-semibold text-[var(--text)] pt-2">
+                              {b.text}
+                            </div>
+                          );
+                        }
+                        return <div key={idx}>{b.text}</div>;
+                      })
+                    )}
+                  </div>
+                )}
               </>
             ) : (
               <div className="py-12 text-center text-sm text-[var(--text-muted)]">请选择左侧历年原卷</div>
@@ -456,6 +593,57 @@ export const PastExamsView: React.FC<PastExamsViewProps> = ({
                 <BookOpen className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
               </button>
             ))}
+          </div>
+        </div>
+      )}
+
+      {/* Past-Exam Figure Lightbox */}
+      {lightboxIdx !== null && archiveImages[lightboxIdx] && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setLightboxIdx(null)}
+        >
+          <div
+            className="max-w-5xl w-full rounded-[22px] bg-[var(--surface)] border border-[var(--line)] overflow-hidden shadow-[var(--shadow-3)] animate-rise"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-5 py-3 border-b border-[var(--line)]">
+              <div className="text-xs font-semibold text-[var(--text)]">
+                {archiveImages[lightboxIdx].caption} ({lightboxIdx + 1}/{archiveImages.length})
+              </div>
+              <button
+                type="button"
+                onClick={() => setLightboxIdx(null)}
+                className="p-1.5 rounded-full hover:bg-[var(--bg-alt)] text-[var(--text-muted)] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="relative bg-white flex items-center justify-center p-4 max-h-[76vh]">
+              <img
+                src={archiveImages[lightboxIdx].url}
+                alt={archiveImages[lightboxIdx].caption}
+                className="max-h-[70vh] w-auto object-contain"
+              />
+              {archiveImages.length > 1 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setLightboxIdx((lightboxIdx - 1 + archiveImages.length) % archiveImages.length)}
+                    className="absolute left-3 p-2.5 rounded-full bg-black/60 text-white hover:bg-black/80 cursor-pointer"
+                  >
+                    <ChevronLeft className="w-5 h-5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLightboxIdx((lightboxIdx + 1) % archiveImages.length)}
+                    className="absolute right-3 p-2.5 rounded-full bg-black/60 text-white hover:bg-black/80 cursor-pointer"
+                  >
+                    <ChevronRight className="w-5 h-5" />
+                  </button>
+                </>
+              )}
+            </div>
           </div>
         </div>
       )}

@@ -319,7 +319,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <span>应试核心 · 历年真题原卷直通车</span>
               </div>
               <h2 className="text-lg font-bold text-[var(--text)] mt-0.5" style={{ fontFamily: 'var(--font-display)' }}>
-                {pastExams.stats.archive_count} 套 2021–2026 历年原卷 / 回忆卷 + {pastExams.stats.real_question_count} 道真题直刷
+                {pastExams.stats.archive_count} 套 2021–2026 历年原卷（含 {pastExams.stats.total_images ?? 29} 张原卷插图）+ {pastExams.stats.real_question_count} 道真题直刷
               </h2>
             </div>
             <button
@@ -356,6 +356,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       >
                         <FileText className="w-3 h-3" style={{ color: 'var(--dio-amber-deep)' }} />
                         {a.year_label}
+                        {(a.image_count || 0) > 0 && (
+                          <span className="ml-0.5 px-1.5 py-0.2 rounded-full text-[10px] font-mono" style={{ background: 'var(--dio-amber-tint)', color: 'var(--dio-amber-deep)' }}>
+                            {a.image_count}图
+                          </span>
+                        )}
                       </button>
                     ))}
                   </div>
