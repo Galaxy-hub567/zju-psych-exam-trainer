@@ -717,6 +717,31 @@ class TrainerHandler(BaseHTTPRequestHandler):
                 cnt = c.execute("SELECT COUNT(*) FROM questions").fetchone()[0]
             return self._send_json(200, {"status": "ok", "questions": cnt})
 
+        if path == "/api/past-exams":
+            arc_file = DATA_DIR / "past_exams_archive.json"
+            arc_data = json.loads(arc_file.read_text(encoding="utf-8")) if arc_file.exists() else {"archives": [], "topic_hits": {}}
+            past_kinds = {"历史题面", "回忆题整理", "根据旧题改编"}
+            with db.conn() as c:
+                rows = c.execute("SELECT payload_json FROM questions WHERE blind_test=0 ORDER BY course, id").fetchall()
+            past_qs = []
+            topic_hits: dict[str, int] = {}
+            for r in rows:
+                q = json.loads(r["payload_json"])
+                kind = (q.get("source") or {}).get("kind", "")
+                if kind in past_kinds:
+                    past_qs.append(strip_secrets(q))
+                    key = f"{q['course']}::{q['topic']}"
+                    topic_hits[key] = topic_hits.get(key, 0) + 1
+            return self._send_json(200, {
+                "archives": arc_data.get("archives", []),
+                "questions": past_qs,
+                "topic_hits": topic_hits or arc_data.get("topic_hits", {}),
+                "stats": {
+                    "archive_count": len(arc_data.get("archives", [])),
+                    "real_question_count": len(past_qs),
+                },
+            })
+
         if path == "/api/progress/export":
             with db.conn() as c:
                 plan = [dict(r) for r in c.execute("SELECT day_num, slot_idx, done FROM plan_progress").fetchall()]

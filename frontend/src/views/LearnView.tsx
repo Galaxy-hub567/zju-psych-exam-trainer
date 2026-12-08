@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Award,
   BookOpen,
   ChevronLeft,
   ChevronRight,
@@ -13,16 +14,18 @@ import { api } from '../api';
 import { MathText } from '../components/MathText';
 import { QuestionRunner } from '../components/QuestionRunner';
 import { VisualizerHost } from '../components/visualizers/VisualizerHost';
-import type { CourseName, GlossaryTerm, MicroLesson, OverviewData, Question, SlideItem } from '../types';
+import type { CourseName, GlossaryTerm, MicroLesson, OverviewData, PastExamsPayload, Question, SlideItem } from '../types';
 
 interface LearnViewProps {
   lessons: MicroLesson[];
   glossary: GlossaryTerm[];
   slides: SlideItem[];
   overview: OverviewData | null;
+  pastExams?: PastExamsPayload | null;
   selectedCourse: CourseName;
   selectedTopic: string;
   onSelect: (course: CourseName, topic: string) => void;
+  onGoPastExams?: (course: CourseName, tab?: 'papers' | 'drill' | 'ranking') => void;
   onRefresh: () => void;
 }
 
@@ -33,9 +36,11 @@ export const LearnView: React.FC<LearnViewProps> = ({
   glossary,
   slides,
   overview,
+  pastExams,
   selectedCourse,
   selectedTopic,
   onSelect,
+  onGoPastExams,
   onRefresh,
 }) => {
   const [section, setSection] = useState<LessonSection>('core');
@@ -47,6 +52,9 @@ export const LearnView: React.FC<LearnViewProps> = ({
   const curLesson = courseLessons.find((l) => l.topic === selectedTopic) || courseLessons[0];
   const topicSlides = curLesson
     ? slides.filter((s) => curLesson.slide_ids.includes(s.id) || (s.course === curLesson.course && s.topic === curLesson.topic))
+    : [];
+  const topicPastQuestions = curLesson && pastExams
+    ? pastExams.questions.filter((q) => q.course === curLesson.course && q.topic === curLesson.topic)
     : [];
 
   useEffect(() => {
@@ -157,6 +165,17 @@ export const LearnView: React.FC<LearnViewProps> = ({
                     <span className="px-2.5 py-0.5 rounded-full bg-[var(--bg-alt)] text-[var(--text-muted)] font-mono tabular-nums">
                       Day {curLesson.day_assigned} · {curLesson.exam_priority} · {curLesson.est_minutes} min
                     </span>
+                    {topicPastQuestions.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => onGoPastExams?.(curLesson.course, 'drill')}
+                        className="px-2.5 py-0.5 rounded-full font-semibold flex items-center gap-1 cursor-pointer"
+                        style={{ background: 'var(--dio-amber-tint)', color: 'var(--dio-amber-deep)' }}
+                      >
+                        <Award className="w-3 h-3" />
+                        历年真题考过 {topicPastQuestions.length} 题
+                      </button>
+                    )}
                   </div>
                   <h1 className="text-2xl font-bold text-[var(--text)] mt-2.5" style={{ fontFamily: 'var(--font-display)' }}>
                     {curLesson.topic}
@@ -260,6 +279,41 @@ export const LearnView: React.FC<LearnViewProps> = ({
                     <div className="pt-3 border-t border-[var(--line)] text-xs text-[var(--text-muted)]">
                       <strong className="text-[var(--text-secondary)]">当期讲义溯源：</strong>
                       {curLesson.source_refs.join(' · ')}
+                    </div>
+                  )}
+
+                  {topicPastQuestions.length > 0 && (
+                    <div
+                      className="p-4 rounded-2xl border space-y-2.5"
+                      style={{ background: 'var(--dio-amber-tint)', borderColor: 'var(--line-mid)' }}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-bold flex items-center gap-1.5" style={{ color: 'var(--dio-amber-deep)' }}>
+                          <Award className="w-4 h-4" />
+                          本考点历年真题原题直览（{topicPastQuestions.length} 题）
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onGoPastExams?.(curLesson.course, 'drill')}
+                          className="text-xs font-semibold underline cursor-pointer"
+                          style={{ color: 'var(--dio-amber-deep)' }}
+                        >
+                          去「历年真题」直刷本考点真题 →
+                        </button>
+                      </div>
+                      <div className="space-y-1.5">
+                        {topicPastQuestions.slice(0, 4).map((pq) => (
+                          <div
+                            key={pq.id}
+                            className="p-2.5 rounded-xl bg-[var(--surface)] border border-[var(--line)] text-xs text-[var(--text-secondary)]"
+                          >
+                            <span className="font-mono font-semibold mr-1.5" style={{ color: 'var(--dio-amber-deep)' }}>
+                              [{pq.source.reference}]
+                            </span>
+                            <span className="text-[var(--text)]">{pq.prompt}</span>
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   )}
                 </div>

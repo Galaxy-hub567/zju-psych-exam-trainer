@@ -1,4 +1,4 @@
-import type { ExamPaper, GlossaryTerm, MicroLesson, OverviewData, Question, SlideItem, SnapshotItem, SubmitResult } from './types';
+import type { ExamPaper, GlossaryTerm, MicroLesson, OverviewData, PastExamsPayload, Question, SlideItem, SnapshotItem, SubmitResult } from './types';
 
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
@@ -15,6 +15,7 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
 export const api = {
   getOverview: () => req<OverviewData>('/api/overview'),
   getMicroLessons: () => req<MicroLesson[]>('/api/micro-lessons'),
+  getPastExams: () => req<PastExamsPayload>('/api/past-exams'),
   getGlossary: () => req<GlossaryTerm[]>('/api/glossary'),
   getSlides: () => req<SlideItem[]>('/api/slides'),
   getNextQuestion: (params: { course?: string; topic?: string; mode?: string }) => {

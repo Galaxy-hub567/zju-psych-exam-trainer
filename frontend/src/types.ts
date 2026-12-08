@@ -137,3 +137,24 @@ export interface SnapshotItem {
   created_at: string;
   question_count: number;
 }
+
+export interface PastExamArchive {
+  id: string;
+  course: CourseName;
+  year_label: string;
+  title: string;
+  structure_summary: string;
+  highlights: string[];
+  char_count: number;
+  content: string;
+}
+
+export interface PastExamsPayload {
+  archives: PastExamArchive[];
+  questions: Question[];
+  topic_hits: Record<string, number>;
+  stats: {
+    archive_count: number;
+    real_question_count: number;
+  };
+}

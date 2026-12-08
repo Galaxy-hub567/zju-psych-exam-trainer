@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  Award,
   BookOpen,
   BookOpenCheck,
   Database,
@@ -15,15 +16,16 @@ import { api } from './api';
 import { CommandPalette } from './components/CommandPalette';
 import { MathText } from './components/MathText';
 import { useToast } from './components/Toast';
-import type { CourseName, GlossaryTerm, MicroLesson, OverviewData, SlideItem } from './types';
+import type { CourseName, GlossaryTerm, MicroLesson, OverviewData, PastExamsPayload, SlideItem } from './types';
 import { AdminView } from './views/AdminView';
 import { DashboardView } from './views/DashboardView';
 import { ExamView } from './views/ExamView';
 import { GlossaryView } from './views/GlossaryView';
 import { LearnView } from './views/LearnView';
+import { PastExamsView } from './views/PastExamsView';
 import { ReviewView } from './views/ReviewView';
 
-type TabKey = 'dashboard' | 'learn' | 'review' | 'exam' | 'glossary' | 'admin';
+type TabKey = 'dashboard' | 'past-exams' | 'learn' | 'review' | 'exam' | 'glossary' | 'admin';
 
 const ZONE_CLASS: Record<CourseName, string> = {
   认知心理学: 'zone-cog',
@@ -56,6 +58,9 @@ export default function App() {
   const [lessons, setLessons] = useState<MicroLesson[]>([]);
   const [glossary, setGlossary] = useState<GlossaryTerm[]>([]);
   const [slides, setSlides] = useState<SlideItem[]>([]);
+  const [pastExams, setPastExams] = useState<PastExamsPayload | null>(null);
+  const [pastArchiveId, setPastArchiveId] = useState<string>('');
+  const [pastTab, setPastTab] = useState<'papers' | 'drill' | 'ranking'>('papers');
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [selectedCourse, setSelectedCourse] = useState<CourseName>('认知心理学');
@@ -92,16 +97,18 @@ export default function App() {
 
   const loadAll = useCallback(async () => {
     try {
-      const [ov, ls, gl, sl] = await Promise.all([
+      const [ov, ls, gl, sl, pe] = await Promise.all([
         api.getOverview(),
         api.getMicroLessons(),
         api.getGlossary(),
         api.getSlides(),
+        api.getPastExams(),
       ]);
       setOverview(ov);
       setLessons(ls);
       setGlossary(gl);
       setSlides(sl);
+      setPastExams(pe);
       setLoadError(null);
       if (!selectedTopic && ls.length > 0) {
         const first = ls.find((l) => l.course === selectedCourse) || ls[0];
@@ -149,8 +156,22 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const openPastExams = (course: CourseName, archiveId = '', subTab: 'papers' | 'drill' | 'ranking' = 'papers') => {
+    setSelectedCourse(course);
+    setPastArchiveId(archiveId);
+    setPastTab(subTab);
+    setTab('past-exams');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const navItems: { key: TabKey; label: string; icon: React.ReactNode; badge?: number }[] = [
     { key: 'dashboard', label: '今日任务', icon: <LayoutDashboard className="w-4 h-4" /> },
+    {
+      key: 'past-exams',
+      label: '历年真题',
+      icon: <Award className="w-4 h-4" />,
+      badge: pastExams?.stats.archive_count,
+    },
     { key: 'learn', label: '微课闯关', icon: <BookOpen className="w-4 h-4" /> },
     {
       key: 'review',
@@ -310,10 +331,28 @@ export default function App() {
             <DashboardView
               overview={overview}
               lessons={lessons}
+              pastExams={pastExams}
               onGoLearn={openLesson}
+              onGoPastExams={openPastExams}
               onGoReview={() => setTab('review')}
               onGoExam={() => setTab('exam')}
               onGoGlossary={() => setTab('glossary')}
+              onRefresh={refreshOverviewAndGlossary}
+            />
+          )}
+
+          {tab === 'past-exams' && (
+            <PastExamsView
+              data={pastExams}
+              glossary={glossary}
+              initialCourse={selectedCourse}
+              initialArchiveId={pastArchiveId}
+              initialTab={pastTab}
+              onGoExam={(c) => {
+                setSelectedCourse(c);
+                setTab('exam');
+              }}
+              onGoLearn={openLesson}
               onRefresh={refreshOverviewAndGlossary}
             />
           )}
@@ -324,12 +363,14 @@ export default function App() {
               glossary={glossary}
               slides={slides}
               overview={overview}
+              pastExams={pastExams}
               selectedCourse={selectedCourse}
               selectedTopic={selectedTopic}
               onSelect={(c, t) => {
                 setSelectedCourse(c);
                 setSelectedTopic(t);
               }}
+              onGoPastExams={(c, t) => openPastExams(c, '', t || 'drill')}
               onRefresh={refreshOverviewAndGlossary}
             />
           )}

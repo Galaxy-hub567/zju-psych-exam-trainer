@@ -319,6 +319,16 @@ class TrainerBackendTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(any(p["day_num"] == 2 and p["slot_idx"] == 0 and p["done"] for p in exp["plan_progress"]))
 
+    def test_09_past_exams_endpoint(self) -> None:
+        status, pe = self._req("GET", "/api/past-exams")
+        self.assertEqual(status, 200)
+        self.assertEqual(len(pe["archives"]), 7)
+        self.assertGreater(len(pe["questions"]), 50)
+        for q in pe["questions"]:
+            self._assert_no_secrets(q)
+            self.assertFalse(q.get("blind_test", False))
+            self.assertIn(q["source"]["kind"], ("历史题面", "回忆题整理", "根据旧题改编"))
+
 
 if __name__ == "__main__":
     unittest.main()

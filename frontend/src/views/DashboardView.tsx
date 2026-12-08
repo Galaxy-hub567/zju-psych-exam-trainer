@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import {
   ArrowRight,
+  Award,
   Calendar,
   Check,
+  FileText,
   Flame,
   Pause,
   Play,
@@ -12,12 +14,14 @@ import {
 } from 'lucide-react';
 import { api } from '../api';
 import { useToast } from '../components/Toast';
-import type { CourseName, MicroLesson, OverviewData } from '../types';
+import type { CourseName, MicroLesson, OverviewData, PastExamsPayload } from '../types';
 
 interface DashboardViewProps {
   overview: OverviewData | null;
   lessons: MicroLesson[];
+  pastExams?: PastExamsPayload | null;
   onGoLearn: (course: string, topic: string) => void;
+  onGoPastExams: (course: CourseName, archiveId?: string, subTab?: 'papers' | 'drill' | 'ranking') => void;
   onGoReview: () => void;
   onGoExam: (course: string, kind: 'past' | 'blind') => void;
   onGoGlossary: () => void;
@@ -77,7 +81,9 @@ const COURSE_META: {
 export const DashboardView: React.FC<DashboardViewProps> = ({
   overview,
   lessons,
+  pastExams,
   onGoLearn,
+  onGoPastExams,
   onGoReview,
   onGoExam,
   onGoGlossary,
@@ -299,6 +305,66 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
       </section>
+
+      {/* ==================== Past Exams Showcase Strip ==================== */}
+      {pastExams && pastExams.archives.length > 0 && (
+        <section
+          className="rounded-[22px] border p-5 sm:p-6 shadow-[var(--shadow-1)] space-y-4"
+          style={{ background: 'var(--dio-amber-tint)', borderColor: 'var(--line-mid)' }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="inline-flex items-center gap-1.5 text-xs font-bold" style={{ color: 'var(--dio-amber-deep)' }}>
+                <Award className="w-4 h-4" />
+                <span>应试核心 · 历年真题原卷直通车</span>
+              </div>
+              <h2 className="text-lg font-bold text-[var(--text)] mt-0.5" style={{ fontFamily: 'var(--font-display)' }}>
+                {pastExams.stats.archive_count} 套 2021–2026 历年原卷 / 回忆卷 + {pastExams.stats.real_question_count} 道真题直刷
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => onGoPastExams('认知心理学', '', 'papers')}
+              className="dh-btn !min-h-[38px] !px-4 !text-xs"
+              style={{ background: 'var(--dio-amber-deep)', color: 'var(--dio-white)' }}
+            >
+              打开历年真题馆
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            {(['认知心理学', '发展心理学', '心理测量'] as CourseName[]).map((c) => {
+              const arcs = pastExams.archives.filter((a) => a.course === c);
+              const qCount = pastExams.questions.filter((q) => q.course === c).length;
+              return (
+                <div
+                  key={c}
+                  className="rounded-2xl bg-[var(--surface)] border border-[var(--line)] p-4 flex flex-col justify-between gap-3"
+                >
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-bold text-[var(--text)]">{c}</span>
+                    <span className="font-mono text-[11px] text-[var(--text-muted)]">{qCount} 道真题</span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {arcs.map((a) => (
+                      <button
+                        key={a.id}
+                        type="button"
+                        onClick={() => onGoPastExams(c, a.id, 'papers')}
+                        className="px-2.5 py-1 rounded-full text-[11px] font-medium border border-[var(--line-mid)] bg-[var(--bg-soft)] hover:border-[var(--dio-amber-deep)] text-[var(--text-secondary)] cursor-pointer flex items-center gap-1 transition-colors"
+                      >
+                        <FileText className="w-3 h-3" style={{ color: 'var(--dio-amber-deep)' }} />
+                        {a.year_label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       <div className="dio-divider" aria-hidden="true" />
 
