@@ -103,6 +103,8 @@ def main() -> None:
 
     icon_path = backend.BASE_DIR / "assets" / "icon.ico"
     bridge = DesktopBridge(data_dir)
+    log_file = data_dir / "desktop.log"
+    gui_verify = "--gui-verify" in sys.argv
 
     window = webview.create_window(
         title="UniSprint Studio · 大学专业课速通工作台",
@@ -116,14 +118,39 @@ def main() -> None:
         js_api=bridge,
     )
 
+    def _on_verify() -> None:
+        # Wait for WebView2 DOM + React hydration to settle, then evaluate live DOM
+        time.sleep(3.2)
+        try:
+            title = window.evaluate_js("document.title")
+            body_has_studio = window.evaluate_js(
+                "document.body && document.body.innerText.includes('桌面独立版') && document.body.innerText.includes('三门心理学')"
+            )
+            rt_json = window.evaluate_js(
+                "(() => { const x = new XMLHttpRequest(); x.open('GET', '/api/runtime', false); x.send(); return x.responseText; })()"
+            )
+            (data_dir / "gui_verify.txt").write_text(
+                f"OK\ntitle={title}\nhas_studio={body_has_studio}\nruntime={rt_json}\n",
+                encoding="utf-8",
+            )
+        except Exception as exc:
+            (data_dir / "gui_verify.txt").write_text(f"ERR: {exc}\n", encoding="utf-8")
+        finally:
+            window.destroy()
+
     try:
         webview.start(
+            func=_on_verify if gui_verify else None,
             gui="edgechromium",
             storage_path=str(profile_dir),
             private_mode=False,
             icon=str(icon_path) if icon_path.exists() else None,
             debug=("--devtools" in sys.argv),
         )
+    except Exception as exc:
+        import traceback
+        log_file.write_text(traceback.format_exc(), encoding="utf-8")
+        raise
     finally:
         srv.shutdown()
         srv.server_close()
