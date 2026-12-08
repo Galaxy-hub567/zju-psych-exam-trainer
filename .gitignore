@@ -11,3 +11,10 @@ __pycache__/
 .pytest_cache/
 .DS_Store
 Thumbs.db
+
+# Windows Desktop build outputs & local user data (stored locally on D:)
+.venv-desktop/
+build_desktop/
+release/
+UserData/
+data/uploads/

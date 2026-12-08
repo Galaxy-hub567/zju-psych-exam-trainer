@@ -32,6 +32,18 @@ export interface CourseVideo {
   created_at?: string;
 }
 
+export interface RuntimeInfo {
+  is_desktop: boolean;
+  app_version: string;
+  data_dir: string;
+  capabilities: {
+    pdf: boolean;
+    docx: boolean;
+    pptx: boolean;
+    txt: boolean;
+  };
+}
+
 export interface CourseStat {
   course: CourseName;
   total_questions: number;

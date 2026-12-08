@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""UniSprint Studio — Native Windows Desktop Application (Edge WebView2 + Local SQLite).
+
+Runs the full UniSprint Studio backend + React frontend inside a dedicated native
+Windows window with zero browser chrome, persistent local UserData storage,
+instant offline startup, and native PDF / PPTX / DOCX course ingestion.
+"""
+from __future__ import annotations
+
+import ctypes
+import os
+import sys
+import threading
+import time
+import urllib.request
+from pathlib import Path
+
+
+def _prepare_desktop_env() -> Path:
+    os.environ["UNISPRINT_DESKTOP"] = "1"
+    if getattr(sys, "frozen", False):
+        exe_dir = Path(sys.executable).resolve().parent
+        data_dir = Path(os.environ.get("UNISPRINT_DATA_DIR") or str(exe_dir / "UserData"))
+    else:
+        proj_dir = Path(__file__).resolve().parent
+        data_dir = Path(os.environ.get("UNISPRINT_DATA_DIR") or str(proj_dir / "UserData"))
+    data_dir.mkdir(parents=True, exist_ok=True)
+    os.environ["UNISPRINT_DATA_DIR"] = str(data_dir)
+    os.environ["PSYCH_DB"] = str(data_dir / "trainer.db")
+    return data_dir
+
+
+def _set_windows_app_id() -> None:
+    if sys.platform == "win32":
+        try:
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("UniSprint.Studio.Desktop.2")
+        except Exception:
+            pass
+
+
+def _wait_for_health(url: str, timeout_sec: float = 10.0) -> bool:
+    deadline = time.time() + timeout_sec
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen(url, timeout=1.5) as resp:
+                if resp.status == 200:
+                    return True
+        except Exception:
+            time.sleep(0.08)
+    return False
+
+
+class DesktopBridge:
+    def __init__(self, data_dir: Path) -> None:
+        self._data_dir = data_dir
+
+    def open_data_folder(self) -> dict:
+        self._data_dir.mkdir(parents=True, exist_ok=True)
+        if hasattr(os, "startfile"):
+            os.startfile(str(self._data_dir))  # type: ignore[attr-defined]
+        return {"ok": True, "path": str(self._data_dir)}
+
+    def get_app_info(self) -> dict:
+        return {"app": "UniSprint Studio", "version": "2.0.0", "data_dir": str(self._data_dir)}
+
+
+def main() -> None:
+    _set_windows_app_id()
+    data_dir = _prepare_desktop_env()
+
+    # Import app AFTER desktop env vars are set so USER_DATA_DIR / DEFAULT_DB resolve cleanly
+    import app as backend
+
+    srv = backend.create_server("127.0.0.1", 0, data_dir / "trainer.db")
+    port = srv.server_address[1]
+    base_url = f"http://127.0.0.1:{port}"
+
+    server_thread = threading.Thread(target=srv.serve_forever, daemon=True, name="UniSprintBackend")
+    server_thread.start()
+
+    if not _wait_for_health(f"{base_url}/api/health", timeout_sec=12.0):
+        srv.shutdown()
+        srv.server_close()
+        raise RuntimeError("UniSprint Studio 本地后端启动超时")
+
+    # Headless verification mode for automated build smoke tests
+    if "--smoke-test" in sys.argv:
+        with urllib.request.urlopen(f"{base_url}/api/runtime", timeout=3.0) as r1:
+            rt = r1.read().decode("utf-8")
+        with urllib.request.urlopen(f"{base_url}/api/health", timeout=3.0) as r2:
+            hl = r2.read().decode("utf-8")
+        with urllib.request.urlopen(f"{base_url}/", timeout=3.0) as r3:
+            html_len = len(r3.read())
+        print(f"SMOKE_OK port={port} html_bytes={html_len} health={hl} runtime={rt}", flush=True)
+        srv.shutdown()
+        srv.server_close()
+        return
+
+    import webview
+
+    profile_dir = data_dir / "webview_profile"
+    profile_dir.mkdir(parents=True, exist_ok=True)
+
+    icon_path = backend.BASE_DIR / "assets" / "icon.ico"
+    bridge = DesktopBridge(data_dir)
+
+    window = webview.create_window(
+        title="UniSprint Studio · 大学专业课速通工作台",
+        url=base_url,
+        width=1380,
+        height=860,
+        min_size=(1024, 680),
+        resizable=True,
+        background_color="#FBFAF8",
+        text_select=True,
+        js_api=bridge,
+    )
+
+    try:
+        webview.start(
+            gui="edgechromium",
+            storage_path=str(profile_dir),
+            private_mode=False,
+            icon=str(icon_path) if icon_path.exists() else None,
+            debug=("--devtools" in sys.argv),
+        )
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+if __name__ == "__main__":
+    main()

@@ -10,6 +10,7 @@ import type {
   OverviewData,
   PastExamsPayload,
   Question,
+  RuntimeInfo,
   SlideItem,
   SnapshotItem,
   SrsDueData,
@@ -55,6 +56,33 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  getRuntime: () => req<RuntimeInfo>('/api/runtime'),
+  openDesktopDataDir: () =>
+    req<{ ok: boolean; path: string }>('/api/desktop/open-data-dir', { method: 'POST', body: JSON.stringify({}) }),
+  ingestStudioFile: (payload: {
+    mode: 'lecture' | 'past_exam';
+    course: string;
+    topic?: string;
+    year_label?: string;
+    title?: string;
+    structure_summary?: string;
+    filename: string;
+    content_b64: string;
+    auto_create_lesson?: boolean;
+  }) =>
+    req<{
+      ok: boolean;
+      mode: string;
+      topic?: string;
+      title?: string;
+      format?: string;
+      page_count?: number;
+      slide_ids?: string[];
+      image_count?: number;
+      char_count?: number;
+      text?: string;
+      lesson?: MicroLesson | null;
+    }>('/api/studio/ingest-file', { method: 'POST', body: JSON.stringify(payload) }),
   getOverview: () => req<OverviewData>('/api/overview'),
   getCourses: () => req<CourseItem[]>('/api/courses'),
   createCourse: (payload: {
@@ -100,7 +128,7 @@ export const api = {
     }),
   deleteVideo: (id: string) =>
     req<{ ok: boolean }>('/api/videos/delete', { method: 'POST', body: JSON.stringify({ id }) }),
-  aiBootstrapUnit: (payload: { course: string; topic: string; raw_notes: string; model?: string }) =>
+  aiBootstrapUnit: (payload: { course: string; topic: string; raw_notes: string; model?: string; slide_ids?: string[] }) =>
     req<{ ok: boolean; lesson: MicroLesson; glossary_added: number; questions_added: number }>('/api/ai/bootstrap-unit', {
       method: 'POST',
       headers: aiHeaders(),

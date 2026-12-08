@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import datetime as dt
 import hashlib
 import json
@@ -18,13 +19,38 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import ai_client
+import file_ingest
 
-BASE_DIR = Path(__file__).resolve().parent
+
+def _resolve_resource_root() -> Path:
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        return Path(sys._MEIPASS)  # type: ignore[attr-defined]
+    return Path(__file__).resolve().parent
+
+
+def _resolve_user_data_dir(resource_root: Path) -> Path:
+    env_dir = os.environ.get("UNISPRINT_DATA_DIR")
+    if env_dir:
+        p = Path(env_dir)
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+    if getattr(sys, "frozen", False):
+        p = Path(sys.executable).resolve().parent / "UserData"
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+    return resource_root / "data"
+
+
+BASE_DIR = _resolve_resource_root()
 DATA_DIR = BASE_DIR / "data"
 DIST_DIR = BASE_DIR / "frontend" / "dist"
 STATIC_DIR = BASE_DIR / "static"
-DEFAULT_DB = DATA_DIR / "trainer.db"
-MAX_BODY_BYTES = 5 * 1024 * 1024  # 5 MB
+USER_DATA_DIR = _resolve_user_data_dir(BASE_DIR)
+USER_UPLOADS_DIR = USER_DATA_DIR / "uploads"
+DEFAULT_DB = USER_DATA_DIR / "trainer.db"
+MAX_BODY_BYTES = 5 * 1024 * 1024  # 5 MB standard JSON
+MAX_INGEST_BYTES = 35 * 1024 * 1024  # 35 MB for PDF/PPTX/DOCX ingestion
+APP_VERSION = "2.0.0"
 
 SECRET_FIELDS = {"answer_index", "reference_answer", "rubric", "explanation", "accepted_synonyms", "calc_steps"}
 VALID_TYPES = {"choice", "short", "fill", "judge"}
@@ -254,10 +280,25 @@ class TrainerDB:
                     title TEXT NOT NULL,
                     structure_summary TEXT NOT NULL DEFAULT '',
                     content TEXT NOT NULL,
+                    blocks_json TEXT NOT NULL DEFAULT '[]',
+                    images_json TEXT NOT NULL DEFAULT '[]',
+                    created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS custom_slides (
+                    id TEXT PRIMARY KEY,
+                    course TEXT NOT NULL,
+                    topic TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
                     created_at TEXT NOT NULL
                 );
                 """
             )
+            # Safe migration for pre-existing DBs without blocks_json / images_json
+            cols = {r[1] for r in c.execute("PRAGMA table_info(custom_past_exams)").fetchall()}
+            if "blocks_json" not in cols:
+                c.execute("ALTER TABLE custom_past_exams ADD COLUMN blocks_json TEXT NOT NULL DEFAULT '[]'")
+            if "images_json" not in cols:
+                c.execute("ALTER TABLE custom_past_exams ADD COLUMN images_json TEXT NOT NULL DEFAULT '[]'")
 
     def _seed_initial_data(self) -> None:
         with self.conn() as c:
@@ -1163,18 +1204,18 @@ class TrainerHandler(BaseHTTPRequestHandler):
             return rh == host or (rh in ("127.0.0.1", "localhost") and host in ("127.0.0.1", "localhost"))
         return True  # Non-browser API clients (e.g. unittest / curl) without Origin/Referer
 
-    def _read_json_body(self) -> tuple[int, dict | None]:
+    def _read_json_body(self, max_bytes: int = MAX_BODY_BYTES) -> tuple[int, dict | None]:
         cl = self.headers.get("Content-Length")
         try:
             length = int(cl or "0")
         except ValueError:
             return 400, None
-        if length > MAX_BODY_BYTES:
+        if length > max_bytes:
             return 413, None
         if length <= 0:
             return 200, {}
         raw = self.rfile.read(length)
-        if len(raw) > MAX_BODY_BYTES:
+        if len(raw) > max_bytes:
             return 413, None
         try:
             return 200, json.loads(raw.decode("utf-8"))
@@ -1192,6 +1233,15 @@ class TrainerHandler(BaseHTTPRequestHandler):
                 cnt = c.execute("SELECT COUNT(*) FROM questions").fetchone()[0]
             return self._send_json(200, {"status": "ok", "questions": cnt})
 
+        if path == "/api/runtime":
+            is_desktop = bool(os.environ.get("UNISPRINT_DESKTOP") == "1" or getattr(sys, "frozen", False))
+            return self._send_json(200, {
+                "is_desktop": is_desktop,
+                "app_version": APP_VERSION,
+                "data_dir": str(USER_DATA_DIR),
+                "capabilities": file_ingest.get_capabilities(),
+            })
+
         if path == "/api/past-exams":
             arc_file = DATA_DIR / "past_exams_archive.json"
             arc_data = json.loads(arc_file.read_text(encoding="utf-8")) if arc_file.exists() else {"archives": [], "topic_hits": {}}
@@ -1201,19 +1251,27 @@ class TrainerHandler(BaseHTTPRequestHandler):
                 custom_pe = [dict(r) for r in c.execute("SELECT * FROM custom_past_exams ORDER BY created_at DESC").fetchall()]
             merged_archives = list(arc_data.get("archives", []))
             for cp in custom_pe:
-                lines = [ln.strip() for ln in (cp.get("content") or "").splitlines() if ln.strip()]
-                blocks = [{"type": "heading" if re.match(r"^(一|二|三|四|五|六)、|^\d+[\.、]", ln) else "text", "text": ln} for ln in lines]
+                parsed_blocks = []
+                parsed_images = []
+                try:
+                    parsed_blocks = json.loads(cp.get("blocks_json") or "[]")
+                    parsed_images = json.loads(cp.get("images_json") or "[]")
+                except Exception:
+                    pass
+                if not parsed_blocks:
+                    lines = [ln.strip() for ln in (cp.get("content") or "").splitlines() if ln.strip()]
+                    parsed_blocks = [{"type": "heading" if re.match(r"^(一|二|三|四|五|六)、|^\d+[\.、]", ln) else "text", "text": ln} for ln in lines]
                 merged_archives.append({
                     "id": cp["id"],
                     "course": cp["course"],
                     "year_label": cp["year_label"],
                     "title": cp["title"],
                     "structure_summary": cp.get("structure_summary") or "课程工坊录入原卷",
-                    "highlights": ["自定义历年卷", "支持遮罩背题模式"],
+                    "highlights": ["自定义历年卷", "支持遮罩背题模式"] + ([f"内嵌 {len(parsed_images)} 张原卷插图"] if parsed_images else []),
                     "char_count": len(cp.get("content") or ""),
-                    "image_count": 0,
-                    "images": [],
-                    "blocks": blocks,
+                    "image_count": len(parsed_images),
+                    "images": parsed_images,
+                    "blocks": parsed_blocks,
                     "content": cp.get("content") or "",
                 })
             past_qs = []
@@ -1323,7 +1381,10 @@ class TrainerHandler(BaseHTTPRequestHandler):
         if path == "/api/slides":
             cat_file = DATA_DIR / "slides_catalog.json"
             data = json.loads(cat_file.read_text(encoding="utf-8")) if cat_file.exists() else []
-            return self._send_json(200, data)
+            with db.conn() as c:
+                crows = c.execute("SELECT payload_json FROM custom_slides ORDER BY created_at DESC").fetchall()
+            custom_list = [json.loads(r["payload_json"]) for r in crows]
+            return self._send_json(200, custom_list + data)
 
         if path == "/api/next-question":
             course = (qs.get("course") or [""])[0]
@@ -1437,6 +1498,16 @@ class TrainerHandler(BaseHTTPRequestHandler):
                 ).fetchall()
             return self._send_json(200, [dict(r) for r in rows])
 
+        # User-uploaded slides & past exam figures: /static/user/...
+        if path.startswith("/static/user/"):
+            rel = path[len("/static/user/"):].lstrip("/")
+            USER_UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+            target = (USER_UPLOADS_DIR / rel).resolve()
+            if not str(target).startswith(str(USER_UPLOADS_DIR.resolve())) or not target.is_file():
+                self.send_error(HTTPStatus.NOT_FOUND)
+                return
+            return self._serve_file(target)
+
         # Static slides: /static/...
         if path.startswith("/static/"):
             rel = path[len("/static/"):].lstrip("/")
@@ -1466,11 +1537,12 @@ class TrainerHandler(BaseHTTPRequestHandler):
             except Exception:
                 pass
             return self._send_json(403, {"error": "Cross-origin POST forbidden"})
-        code, body = self._read_json_body()
+        path = urlparse(self.path).path
+        max_len = MAX_INGEST_BYTES if path == "/api/studio/ingest-file" else MAX_BODY_BYTES
+        code, body = self._read_json_body(max_bytes=max_len)
         if code != 200 or body is None:
             return self._send_json(code, {"error": "Payload too large" if code == 413 else "Invalid JSON body"})
 
-        path = urlparse(self.path).path
         db: TrainerDB = self.server.db  # type: ignore[attr-defined]
 
         if path == "/api/submit":
@@ -1686,8 +1758,8 @@ class TrainerHandler(BaseHTTPRequestHandler):
             err = validate_question_dict(draft)
             if err:
                 return self._send_json(422, {"error": f"生成的变式题未通过 schema 校验：{err}", "draft": draft})
-            # Stage to data/drafts/ai_variants.json (never directly pollute formal seed.json)
-            drafts_dir = DATA_DIR / "drafts"
+            # Stage to writable user drafts directory (never directly pollute formal seed.json)
+            drafts_dir = USER_DATA_DIR / "drafts"
             drafts_dir.mkdir(parents=True, exist_ok=True)
             stage_file = drafts_dir / "ai_variants.json"
             existing = json.loads(stage_file.read_text(encoding="utf-8")) if stage_file.exists() else []
@@ -1758,6 +1830,100 @@ class TrainerHandler(BaseHTTPRequestHandler):
                 c.execute("DELETE FROM course_videos WHERE id=?", (vid,))
             return self._send_json(200, {"ok": True})
 
+        if path == "/api/desktop/open-data-dir":
+            is_desktop = bool(os.environ.get("UNISPRINT_DESKTOP") == "1" or getattr(sys, "frozen", False))
+            if not is_desktop:
+                return self._send_json(400, {"error": "仅桌面版支持打开本地数据目录"})
+            USER_DATA_DIR.mkdir(parents=True, exist_ok=True)
+            try:
+                if hasattr(os, "startfile"):
+                    os.startfile(str(USER_DATA_DIR))  # type: ignore[attr-defined]
+            except Exception as exc:
+                return self._send_json(500, {"error": str(exc)})
+            return self._send_json(200, {"ok": True, "path": str(USER_DATA_DIR)})
+
+        if path == "/api/studio/ingest-file":
+            mode = str(body.get("mode") or "lecture").strip()
+            course = str(body.get("course") or "").strip()
+            filename = str(body.get("filename") or "").strip()
+            b64 = str(body.get("content_b64") or "").strip()
+            if not course or not filename or not b64:
+                return self._send_json(400, {"error": "请先选择课程并拖入有效的 PDF / PPTX / DOCX / TXT 文件"})
+            try:
+                raw_bytes = base64.b64decode(b64)
+            except Exception:
+                return self._send_json(400, {"error": "文件内容解码失败"})
+
+            USER_UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+            try:
+                if mode == "past_exam":
+                    parsed = file_ingest.ingest_past_exam_file(filename, raw_bytes, course, USER_UPLOADS_DIR)
+                    pe_id = f"pe-{secrets.token_hex(4)}"
+                    title = str(body.get("title") or Path(filename).stem).strip()
+                    year_label = str(body.get("year_label") or "自定义原卷").strip()
+                    struct = str(body.get("structure_summary") or f"{parsed['format'].upper()} 自动解析原卷").strip()
+                    with db.conn() as c:
+                        c.execute(
+                            """INSERT INTO custom_past_exams (id, course, year_label, title, structure_summary, content, blocks_json, images_json, created_at)
+                               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                            (
+                                pe_id, course, year_label, title, struct, parsed["content"],
+                                json.dumps(parsed["blocks"], ensure_ascii=False),
+                                json.dumps(parsed["images"], ensure_ascii=False),
+                                now_iso(),
+                            ),
+                        )
+                    return self._send_json(200, {
+                        "ok": True,
+                        "mode": "past_exam",
+                        "id": pe_id,
+                        "title": title,
+                        "image_count": parsed["image_count"],
+                        "char_count": len(parsed["content"]),
+                    })
+                else:
+                    topic = str(body.get("topic") or Path(filename).stem).strip()
+                    parsed = file_ingest.ingest_lecture_file(filename, raw_bytes, course, topic, USER_UPLOADS_DIR)
+                    now = now_iso()
+                    slide_ids: list[str] = []
+                    with db.conn() as c:
+                        for sl in parsed["slide_items"]:
+                            slide_ids.append(sl["id"])
+                            c.execute(
+                                "INSERT OR REPLACE INTO custom_slides (id, course, topic, payload_json, created_at) VALUES (?, ?, ?, ?, ?)",
+                                (sl["id"], course, topic, json.dumps(sl, ensure_ascii=False), now),
+                            )
+                    created_lesson = None
+                    if body.get("auto_create_lesson"):
+                        raw_lines = [ln.strip() for ln in parsed["text"].splitlines() if len(ln.strip()) >= 8 and not ln.strip().startswith("【")]
+                        kps = [f"**要点 {i + 1}**：{ln[:120]}" for i, ln in enumerate(raw_lines[:6])]
+                        summary = " ".join(raw_lines[:3])[:260] or f"已从《{filename}》自动解析 {parsed['page_count']} 页讲义与 {len(slide_ids)} 张高清页图。"
+                        _, ml_res = db.create_micro_lesson({
+                            "course": course,
+                            "topic": topic,
+                            "plain_summary": summary,
+                            "bilingual_key_points": kps,
+                            "exam_template": "先给出核心定义 → 列出讲义要点机制 → 结合课件图示或实例作答。",
+                            "slide_ids": slide_ids,
+                            "source_refs": [f"本地文件解析：{filename}（共 {parsed['page_count']} 页）"],
+                        })
+                        created_lesson = ml_res["lesson"]
+                    return self._send_json(200, {
+                        "ok": True,
+                        "mode": "lecture",
+                        "topic": topic,
+                        "format": parsed["format"],
+                        "page_count": parsed["page_count"],
+                        "slide_ids": slide_ids,
+                        "image_count": len(slide_ids),
+                        "text": parsed["text"][:24000],
+                        "lesson": created_lesson,
+                    })
+            except RuntimeError as exc:
+                return self._send_json(400, {"error": str(exc)})
+            except Exception as exc:
+                return self._send_json(500, {"error": f"文件解析失败：{exc}"})
+
         if path == "/api/ai/bootstrap-unit":
             api_key, _ = ai_client.resolve_api_key(self.headers.get("X-Gemini-Api-Key"))
             if not api_key:
@@ -1795,6 +1961,7 @@ class TrainerHandler(BaseHTTPRequestHandler):
                 "plain_summary": parsed.get("plain_summary", ""),
                 "bilingual_key_points": parsed.get("bilingual_key_points") or [],
                 "exam_template": parsed.get("exam_template", ""),
+                "slide_ids": body.get("slide_ids") or [],
                 "source_refs": ["Gemini AI 讲义一键建课"],
             })
             gl_added = 0

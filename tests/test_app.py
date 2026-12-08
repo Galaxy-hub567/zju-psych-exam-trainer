@@ -476,6 +476,79 @@ class TrainerBackendTest(unittest.TestCase):
         self.assertEqual(imp["course"], "神经科学导论")
         self.assertEqual(imp["videos"], 1)
 
+    def test_12_runtime_and_file_ingestion(self) -> None:
+        import base64
+        sc, rt = self._req("GET", "/api/runtime")
+        self.assertEqual(sc, 200)
+        self.assertIn("app_version", rt)
+        self.assertIn("capabilities", rt)
+
+        orig_uploads = trainer_app.USER_UPLOADS_DIR
+        trainer_app.USER_UPLOADS_DIR = Path(self.tmpdir.name) / "uploads"
+        try:
+            # 1. Lecture TXT ingestion with auto_create_lesson
+            txt_b64 = base64.b64encode("第一章 突触可塑性\n长时程增强 LTP 是记忆巩固的细胞基础。\nNMDA 受体是重合检测器。".encode("utf-8")).decode("ascii")
+            sc, res = self._req("POST", "/api/studio/ingest-file", {
+                "mode": "lecture",
+                "course": "认知心理学",
+                "topic": "测试导入单元",
+                "filename": "lecture_ltp.txt",
+                "content_b64": txt_b64,
+                "auto_create_lesson": True,
+            })
+            self.assertEqual(sc, 200)
+            self.assertTrue(res["ok"])
+            self.assertIsNotNone(res["lesson"])
+
+            # 2. PDF slide ingestion if PyMuPDF is available
+            if rt["capabilities"].get("pdf"):
+                import fitz
+                doc = fitz.open()
+                page = doc.new_page()
+                page.insert_text((72, 72), "Neuroscience Test Slide 1: Action Potential & Sodium Channels")
+                pdf_bytes = doc.tobytes()
+                doc.close()
+                sc, pdf_res = self._req("POST", "/api/studio/ingest-file", {
+                    "mode": "lecture",
+                    "course": "认知心理学",
+                    "topic": "PDF解析测试",
+                    "filename": "demo_slides.pdf",
+                    "content_b64": base64.b64encode(pdf_bytes).decode("ascii"),
+                    "auto_create_lesson": True,
+                })
+                self.assertEqual(sc, 200)
+                self.assertEqual(pdf_res["image_count"], 1)
+                sc_sl, slides = self._req("GET", "/api/slides")
+                self.assertEqual(sc_sl, 200)
+                matched_sl = next(s for s in slides if s["id"] == pdf_res["slide_ids"][0])
+                with urllib.request.urlopen(f"{self.base_url}{matched_sl['url']}", timeout=5) as img_r:
+                    self.assertEqual(img_r.status, 200)
+                    self.assertGreater(len(img_r.read()), 500)
+
+            # 3. Past exam DOCX ingestion if python-docx is available
+            if rt["capabilities"].get("docx"):
+                import io
+                import docx
+                d = docx.Document()
+                d.add_paragraph("一、简答题")
+                d.add_paragraph("1. 简述工作记忆模型中的四个核心成分。")
+                buf = io.BytesIO()
+                d.save(buf)
+                sc, pe_res = self._req("POST", "/api/studio/ingest-file", {
+                    "mode": "past_exam",
+                    "course": "认知心理学",
+                    "year_label": "2026 测试卷",
+                    "title": "DOCX 自动解析原卷",
+                    "filename": "past_demo.docx",
+                    "content_b64": base64.b64encode(buf.getvalue()).decode("ascii"),
+                })
+                self.assertEqual(sc, 200)
+                self.assertTrue(pe_res["ok"])
+                _, all_pe = self._req("GET", "/api/past-exams")
+                self.assertTrue(any(a["title"] == "DOCX 自动解析原卷" for a in all_pe["archives"]))
+        finally:
+            trainer_app.USER_UPLOADS_DIR = orig_uploads
+
 
 if __name__ == "__main__":
     unittest.main()

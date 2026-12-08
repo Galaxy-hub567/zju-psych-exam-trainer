@@ -3,6 +3,7 @@ import {
   BookPlus,
   Download,
   FilePlus2,
+  FileUp,
   FolderKanban,
   Layers,
   Plus,
@@ -14,15 +15,29 @@ import {
 import { api } from '../api';
 import { useToast } from '../components/Toast';
 import { VideoLibraryPanel } from '../components/VideoLibraryPanel';
-import type { AccentKind, CourseItem, CourseVideo, MicroLesson, SlideItem } from '../types';
+import type { AccentKind, CourseItem, CourseVideo, MicroLesson, RuntimeInfo, SlideItem } from '../types';
 
 interface CourseStudioViewProps {
   courses: CourseItem[];
   lessons: MicroLesson[];
   slides?: SlideItem[];
   videos: CourseVideo[];
+  runtime?: RuntimeInfo | null;
   onRefreshAll: () => void;
   onOpenCourse: (course: string, topic: string) => void;
+}
+
+function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const res = String(reader.result || '');
+      const comma = res.indexOf(',');
+      resolve(comma >= 0 ? res.slice(comma + 1) : res);
+    };
+    reader.onerror = () => reject(new Error('读取本地文件失败'));
+    reader.readAsDataURL(file);
+  });
 }
 
 const ACCENTS: { key: AccentKind; label: string; dot: string }[] = [
@@ -38,6 +53,7 @@ export const CourseStudioView: React.FC<CourseStudioViewProps> = ({
   lessons,
   slides = [],
   videos,
+  runtime,
   onRefreshAll,
   onOpenCourse,
 }) => {
@@ -62,6 +78,8 @@ export const CourseStudioView: React.FC<CourseStudioViewProps> = ({
   const [plainSummary, setPlainSummary] = useState('');
   const [keyPoints, setKeyPoints] = useState('');
   const [examTemplate, setExamTemplate] = useState('');
+  const [uploadedSlideIds, setUploadedSlideIds] = useState<string[]>([]);
+  const [ingesting, setIngesting] = useState(false);
 
   // Video filter
   const [videoCourse, setVideoCourse] = useState<string>(courses[0]?.name || '认知心理学');
@@ -178,15 +196,53 @@ export const CourseStudioView: React.FC<CourseStudioViewProps> = ({
         course: targetCourse,
         topic: lessonTopic.trim(),
         raw_notes: rawNotes.trim(),
+        slide_ids: uploadedSlideIds,
       });
       toast(`✨ AI 一键建课成功！生成 1 讲微课 + ${res.glossary_added} 双语术语 + ${res.questions_added} 道真题`, 'ok');
       setLessonTopic('');
       setRawNotes('');
+      setUploadedSlideIds([]);
       onRefreshAll();
     } catch (err: any) {
       toast(err.message || 'AI 一键建课失败（免费层请确认助教模型为 Gemini 3.8 Flash）', 'warn');
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleIngestLectureFile = async (file: File, autoCreateLesson: boolean) => {
+    if (!targetCourse) return;
+    setIngesting(true);
+    try {
+      const b64 = await fileToBase64(file);
+      const inferredTopic = lessonTopic.trim() || file.name.replace(/\.(pdf|pptx|docx|txt|md)$/i, '');
+      const res = await api.ingestStudioFile({
+        mode: 'lecture',
+        course: targetCourse,
+        topic: inferredTopic,
+        filename: file.name,
+        content_b64: b64,
+        auto_create_lesson: autoCreateLesson,
+      });
+      if (!lessonTopic.trim() && res.topic) setLessonTopic(res.topic);
+      if (res.text) setRawNotes(res.text);
+      if (res.slide_ids && res.slide_ids.length > 0) setUploadedSlideIds(res.slide_ids);
+      if (autoCreateLesson) {
+        toast(
+          `✅ 已从 ${file.name} 自动解析 ${res.page_count || 1} 页与 ${res.image_count || 0} 张高清图，直接生成微课与 90s 动画短视频！`,
+          'ok'
+        );
+        onRefreshAll();
+      } else {
+        toast(
+          `已提取 ${file.name}（${res.page_count || 1} 页 / ${res.image_count || 0} 张高清课件图），点击下方按钮即可由 Gemini 提炼微课与题库！`,
+          'ok'
+        );
+      }
+    } catch (err: any) {
+      toast(err.message || '文件解析失败', 'warn');
+    } finally {
+      setIngesting(false);
     }
   };
 
@@ -238,9 +294,38 @@ export const CourseStudioView: React.FC<CourseStudioViewProps> = ({
     }
   };
 
-  const handlePastFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handlePastFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
     if (!f) return;
+    const ext = f.name.toLowerCase();
+    if (ext.endsWith('.docx') || ext.endsWith('.pdf')) {
+      setIngesting(true);
+      try {
+        const b64 = await fileToBase64(f);
+        const res = await api.ingestStudioFile({
+          mode: 'past_exam',
+          course: peCourse,
+          year_label: peYear.trim() || '自定义历年卷',
+          title: peTitle.trim() || f.name.replace(/\.(docx|pdf)$/i, ''),
+          structure_summary: peStruct.trim(),
+          filename: f.name,
+          content_b64: b64,
+        });
+        toast(
+          `✅ 已直接解析原卷《${res.title}》（${res.char_count || 0} 字 · 自动提取 ${res.image_count || 0} 张原卷插图），立即进入「历年真题」查看！`,
+          'ok'
+        );
+        setPeTitle('');
+        setPeContent('');
+        onRefreshAll();
+      } catch (err: any) {
+        toast(err.message || '原卷解析失败', 'warn');
+      } finally {
+        setIngesting(false);
+        e.target.value = '';
+      }
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => {
       setPeContent(String(reader.result || ''));
@@ -532,6 +617,59 @@ export const CourseStudioView: React.FC<CourseStudioViewProps> = ({
             </label>
           </div>
 
+          {/* Native PDF / PPTX / DOCX Drop & Parse Bar */}
+          <div
+            className="p-4 rounded-2xl border border-dashed flex flex-wrap items-center justify-between gap-3"
+            style={{ background: 'var(--dio-mint-tint)', borderColor: 'var(--dio-mint-deep)' }}
+          >
+            <div className="space-y-0.5">
+              <div className="font-bold text-xs flex items-center gap-1.5" style={{ color: 'var(--dio-mint-deep)' }}>
+                <FileUp className="w-4 h-4" />
+                <span>
+                  直接导入本地课件文件（{runtime?.capabilities?.pdf ? 'PDF / PPTX / DOCX / TXT 全支持' : 'TXT / MD，桌面版支持 PDF/PPTX/DOCX'}）
+                </span>
+              </div>
+              <div className="text-[11px] text-[var(--text-secondary)]">
+                自动提取讲义文字并渲染高清课件页图，可直接纯离线一键生成微课，或交给下方 Gemini 深度提炼。
+                {uploadedSlideIds.length > 0 && (
+                  <strong className="ml-1.5" style={{ color: 'var(--dio-mint-deep)' }}>
+                    （已绑定 {uploadedSlideIds.length} 张高清课件图）
+                  </strong>
+                )}
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="dh-btn !min-h-[34px] !px-3.5 !text-xs cursor-pointer" style={{ background: 'var(--dio-mint-deep)', color: 'var(--dio-white)' }}>
+                {ingesting ? '解析中...' : '选课件 → 离线一键建微课'}
+                <input
+                  type="file"
+                  disabled={ingesting}
+                  accept=".pdf,.pptx,.docx,.txt,.md"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) handleIngestLectureFile(f, true);
+                    e.target.value = '';
+                  }}
+                  className="hidden"
+                />
+              </label>
+              <label className="dh-btn dh-btn-secondary !min-h-[34px] !px-3.5 !text-xs cursor-pointer">
+                提取文字给 Gemini 提炼
+                <input
+                  type="file"
+                  disabled={ingesting}
+                  accept=".pdf,.pptx,.docx,.txt,.md"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) handleIngestLectureFile(f, false);
+                    e.target.value = '';
+                  }}
+                  className="hidden"
+                />
+              </label>
+            </div>
+          </div>
+
           {lessonMode === 'ai' ? (
             <form onSubmit={handleAiBootstrap} className="space-y-3">
               <label className="block space-y-1">
@@ -646,9 +784,10 @@ export const CourseStudioView: React.FC<CourseStudioViewProps> = ({
               <h2 className="text-base font-bold text-[var(--text)]">录入新课程历年卷 / 回忆卷</h2>
               <p className="text-[var(--text-muted)] mt-0.5">录入后立即出现在「历年真题」中，自动支持卷内搜索与「遮罩背题模式」。</p>
             </div>
-            <label className="px-3 py-1.5 rounded-full bg-[var(--bg-alt)] text-[var(--text-secondary)] cursor-pointer font-medium">
-              上传 .txt / .md 原卷
-              <input type="file" accept=".txt,.md" onChange={handlePastFile} className="hidden" />
+            <label className="dh-btn !min-h-[36px] !px-4 !text-xs cursor-pointer" style={{ background: 'var(--dio-coral-deep)', color: 'var(--dio-white)' }}>
+              <FileUp className="w-3.5 h-3.5" />
+              {ingesting ? '正在解析图文原卷...' : '一键导入 DOCX / PDF 原卷（自动抽图）'}
+              <input type="file" disabled={ingesting} accept=".docx,.pdf,.txt,.md" onChange={handlePastFile} className="hidden" />
             </label>
           </div>
 

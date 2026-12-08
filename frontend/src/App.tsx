@@ -8,7 +8,9 @@ import {
   Database,
   FileCheck2,
   FolderKanban,
+  FolderOpen,
   LayoutDashboard,
+  MonitorDown,
   RotateCcw,
   Search,
   Sparkles,
@@ -30,6 +32,7 @@ import type {
   MicroLesson,
   OverviewData,
   PastExamsPayload,
+  RuntimeInfo,
   SlideItem,
   SrsDueData,
   StarredItem,
@@ -96,6 +99,8 @@ export default function App() {
 
   const [courses, setCourses] = useState<CourseItem[]>([]);
   const [videos, setVideos] = useState<CourseVideo[]>([]);
+  const [runtime, setRuntime] = useState<RuntimeInfo | null>(null);
+  const [installPromptEvent, setInstallPromptEvent] = useState<any>(null);
   const [selectedSemester, setSelectedSemester] = useState<string>('全部学期');
 
   const [overview, setOverview] = useState<OverviewData | null>(null);
@@ -144,6 +149,27 @@ export default function App() {
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
+  useEffect(() => {
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setInstallPromptEvent(e);
+    };
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    return () => window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+  }, []);
+
+  const handleInstallDesktopApp = async () => {
+    if (installPromptEvent) {
+      installPromptEvent.prompt();
+      try {
+        await installPromptEvent.userChoice;
+      } catch {}
+      setInstallPromptEvent(null);
+      return;
+    }
+    toast('本地独立软件位于 D:\\AntigravityProjects\\zju-psych-exam-trainer\\release\\UniSprintStudio\\UniSprintStudio.exe；也可在浏览器地址栏右侧点击「安装应用」生成桌面图标', 'info');
+  };
+
   const mirrorProgressToLocal = useCallback(async () => {
     try {
       const bundle = await api.exportProgress();
@@ -160,7 +186,7 @@ export default function App() {
 
   const loadAll = useCallback(async () => {
     try {
-      const [ov, ls, gl, sl, pe, cs, srs, st, cr, vd] = await Promise.all([
+      const [ov, ls, gl, sl, pe, cs, srs, st, cr, vd, rt] = await Promise.all([
         api.getOverview(),
         api.getMicroLessons(),
         api.getGlossary(),
@@ -171,6 +197,7 @@ export default function App() {
         api.getStars(),
         api.getCourses(),
         api.getVideos(),
+        api.getRuntime().catch(() => null),
       ]);
 
       // Cold-start auto-recovery if Render ephemeral DB was reset while browser still holds backup
@@ -207,6 +234,7 @@ export default function App() {
                 setStars(st2);
                 setCourses(cr);
                 setVideos(vd);
+                setRuntime(rt);
                 setLoadError(null);
                 setInitialLoading(false);
                 toast('检测到云端冷启动，已自动从本机备份恢复你的学习进度', 'info');
@@ -227,6 +255,7 @@ export default function App() {
       setStars(st);
       setCourses(cr);
       setVideos(vd);
+      setRuntime(rt);
       setLoadError(null);
       setInitialLoading(false);
       if (!selectedTopic && ls.length > 0) {
@@ -244,7 +273,7 @@ export default function App() {
 
   const refreshDynamicState = useCallback(async () => {
     try {
-      const [ov, gl, srs, st, cr, vd, ls, pe] = await Promise.all([
+      const [ov, gl, srs, st, cr, vd, ls, pe, sl] = await Promise.all([
         api.getOverview(),
         api.getGlossary(),
         api.getSrsDue(),
@@ -253,6 +282,7 @@ export default function App() {
         api.getVideos(),
         api.getMicroLessons(),
         api.getPastExams(),
+        api.getSlides(),
       ]);
       setOverview(ov);
       setGlossary(gl);
@@ -262,6 +292,7 @@ export default function App() {
       setVideos(vd);
       setLessons(ls);
       setPastExams(pe);
+      setSlides(sl);
       mirrorProgressToLocal();
     } catch {
       // ignore transient error
@@ -494,6 +525,43 @@ export default function App() {
 
         {/* Bottom Studio Utility Dock */}
         <div className="pt-3 border-t border-[var(--line)] space-y-2">
+          {runtime?.is_desktop ? (
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  const res = await api.openDesktopDataDir();
+                  toast(`已打开本地数据目录：${res.path}`, 'ok');
+                } catch (e: any) {
+                  toast(e.message || '打开目录失败', 'warn');
+                }
+              }}
+              className="w-full px-3 py-2 rounded-xl border text-[11px] font-semibold flex items-center justify-between cursor-pointer transition-colors"
+              style={{ background: 'var(--dio-mint-tint)', borderColor: 'var(--dio-mint-deep)', color: 'var(--dio-mint-deep)' }}
+              title="打开本地 SQLite 与 PDF/Word 解析存储目录"
+            >
+              <span className="flex items-center gap-1.5 truncate">
+                <FolderOpen className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">桌面独立版 v{runtime.app_version}</span>
+              </span>
+              <span className="text-[10px] opacity-80 shrink-0">数据目录</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={handleInstallDesktopApp}
+              className="w-full px-3 py-2 rounded-xl border text-[11px] font-semibold flex items-center justify-between cursor-pointer transition-colors hover:brightness-98"
+              style={{ background: 'var(--dio-amber-tint)', borderColor: 'var(--dio-amber-deep)', color: 'var(--dio-amber-deep)' }}
+              title="安装桌面客户端应用"
+            >
+              <span className="flex items-center gap-1.5 truncate">
+                <MonitorDown className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">{installPromptEvent ? '一键安装桌面软件' : 'Windows 桌面版可用'}</span>
+              </span>
+              <span className="text-[10px] opacity-85 shrink-0">EXE</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => setPaletteOpen(true)}
@@ -756,6 +824,7 @@ export default function App() {
                 lessons={lessons}
                 slides={slides}
                 videos={videos}
+                runtime={runtime}
                 onRefreshAll={refreshDynamicState}
                 onOpenCourse={openLesson}
               />
