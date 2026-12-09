@@ -643,6 +643,26 @@ class TrainerBackendTest(unittest.TestCase):
         self.assertTrue(oa["ok"])
         self.assertEqual(oa["text"], "本地接口回复")
 
+        # 5. SSE /api/ai/chat-stream streams status + done events cleanly
+        def fake_stream(**kwargs):
+            yield {"type": "status", "message": "GPT-5 构思中..."}
+            yield {"type": "done", "reply": "## 框架图\n\n```mermaid\nflowchart TD\nA[\"核心\"]-->B[\"结论\"]\n```", "interaction_id": "codex:tid-stream-1", "model": "chatgpt-sub-balanced", "provider": "chatgpt_sub", "elapsed_sec": 1.2}
+
+        with mock.patch.object(ai_client, "get_chatgpt_sub_status", return_value=fake_status), mock.patch.object(ai_client, "stream_chatgpt_sub", side_effect=fake_stream):
+            sreq = urllib.request.Request(
+                f"{self.base_url}/api/ai/chat-stream",
+                data=json.dumps({"message": "画框架图", "provider": "chatgpt_sub"}).encode("utf-8"),
+                method="POST",
+                headers={"Content-Type": "application/json"},
+            )
+            with urllib.request.urlopen(sreq, timeout=10) as sresp:
+                self.assertEqual(sresp.status, 200)
+                self.assertIn("text/event-stream", sresp.headers.get("Content-Type", ""))
+                sse_body = sresp.read().decode("utf-8")
+            self.assertIn('"type": "status"', sse_body)
+            self.assertIn('"type": "done"', sse_body)
+            self.assertIn("codex:tid-stream-1", sse_body)
+
 
 if __name__ == "__main__":
     unittest.main()

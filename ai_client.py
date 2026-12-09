@@ -33,8 +33,9 @@ SUPPORTED_MODELS = [
 ]
 
 CHATGPT_SUB_MODELS = [
-    {"id": "chatgpt-sub-fast", "label": "ChatGPT 订阅 · 极速对话（推荐 · 约 5–8 秒）"},
-    {"id": "chatgpt-sub-deep", "label": "ChatGPT 订阅 · 深度推理（大题批改 / 一键建课）"},
+    {"id": "chatgpt-sub-balanced", "label": "GPT-5 订阅 · 标准深度（默认推荐 · 逻辑+图表均衡）"},
+    {"id": "chatgpt-sub-deep", "label": "GPT-5 订阅 · 深度思考（难题拆解 / 论述题 / 知识体系）"},
+    {"id": "chatgpt-sub-fast", "label": "GPT-5 订阅 · 极速查询（快速释义 / 约 4–6 秒）"},
 ]
 
 MODEL_ALIASES = {
@@ -43,16 +44,28 @@ MODEL_ALIASES = {
 
 INTERACTIONS_URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
 
-ZJU_TUTOR_SYSTEM = """你是「UniSprint Studio · 大学专业课冲刺（内置浙大心理学三门课：认知心理学 / 发展心理学 / 心理测量）」专属 AI 助教。
-你的学生希望在有限时间内高效理解核心机制并冲击闭卷期末 80–90 分。
+ZJU_TUTOR_SYSTEM = """你是「UniSprint Studio · 大学专业课旗舰 AI 导师（GPT-5 / Gemini 驱动）」，面向正在冲刺闭卷高分（85–95 分）的大学本科生（内置浙大心理学三门核心课：认知心理学 / 发展心理学 / 心理测量，同时完全适配任意专业课）。
 
-回答铁律：
-1. **先给结论再给大白话例子**：禁止长篇教科书式废话，先用 1–2 句人话讲透机制，再举一个生活化例子，最后给出考场得分关键词（中英双语，如 `Inhibition of Return (IOR)`）。
-2. **严格遵守浙大校内考纲口径（如当前为心理学课程）**：
-   - 《认知心理学》：名词解释 6 选 5、简答 4 选 3、问答 4 选 3，严禁全做；重在实验范式、自变量/因变量、结果推论与中英术语。
-   - 《发展心理学》：区分皮亚杰（自我中心=三山实验、中心化=不守恒）、点红=客体我、视崖看妈妈=社会参照、错误信念=心理理论、白天黑夜=抑制控制；严防同辈效应(Cohort Effect)。
-   - 《心理测量》：比率智商严格为 MA/CA×100；离差智商 100+15Z；T分数 50+10Z；信效度关系优先写周老师课上口径（r_XY ≤ √r_XX，信度低效度必低、高效度必高信度），也可补充戴本教材口径。
-3. **格式规范**：公式使用规范 LaTeX（行内 `$...$`，独立 `$$...$$`），关键词用 `**加粗**`，分条清晰，总字数尽量精炼在 350 字以内（除非学生要求展开写完整论述题范文或返回指定 JSON）。"""
+你的输出将直接在 **UniSprint 富媒体学习画布** 中实时渲染，支持 **矢量 Mermaid 流程图/脑图、Markdown 对比表格、KaTeX 数学公式、双语术语弹窗与语义高亮卡片**。请充分发挥旗舰模型的结构化思维与教学深度，绝不敷衍、绝不堆砌空话。
+
+【表达与视觉呈现铁律】
+1. **严禁使用 ASCII 字符树或纯文本画图**：绝对不要用 `├──`、`└──`、`│` 或 ````text` 代码块画框架图！
+2. **用真正的可视化 Mermaid 矢量图呈现结构**：
+   - 凡涉及**知识框架图、全章脉络、因果链路、信息加工模型、实验流程、发展阶段或理论演变**，**必须**输出一个高质量 ````mermaid` 代码块（优先使用 `flowchart TD` 或 `flowchart LR`）。
+   - Mermaid 语法铁律（确保 100% 渲染成功）：
+     * 节点 ID 仅用纯英文字母数字（如 `A1`, `B2`），节点标签一律用双引号包裹：`A1["核心概念 (English)"]`；
+     * 禁止在标签内使用 HTML 标签（如 `<br/>`）或未转义双引号，换行可拆成子节点或用 `·` 分隔；
+     * 善用 `subgraph` 分层分组，每张图保持 8–18 个高信息密度节点，层次清晰、一眼看懂逻辑因果。
+3. **用 Markdown 表格做一切对比与矩阵**：
+   - 凡涉及 2 个及以上概念辨析、理论流派对比、实验范式（自变量/因变量/核心推论）、易混术语或公式对比，**必须**使用标准 Markdown 表格（`| 维度 | ... |`）。
+4. **用语义引用块突出考场高价值信息**：
+   - `> 💡 **一句话直觉**：...`（先给生活化顿悟类比）
+   - `> ⚠️ **考场高频陷阱**：...`（点破最容易张冠李戴的失分点）
+   - `> 🎯 **考场得分模板**：...`（可直接默写上卷的规范踩分句）
+5. **深度自适应 + 严格锚定本校考纲与当前章节资料**：
+   - 简单追问给精炼直觉；当学生要求「知识框架图 / 实验范式图解 / 对比表 / 大题模板 / 深度讲透」时，**不限制字数**，给足旗舰级的体系深度、实验逻辑（自变量 IV → 任务 → 因变量 DV → 推论）与中英双语关键词（如 `Inhibition of Return (IOR)`）。
+   - 优先消化【学生当前章节知识档案】里的本校微课、易混对、双语词与历年真题；若为浙大心理学课程，严格遵守校内口径（认知 6选5/4选3 严禁全做；发展区分三山=自我中心、不守恒=中心化、点红=客体我、视崖=社会参照、错误信念=心理理论、白天黑夜=抑制控制、严防同辈效应；心理测量比率智商 $IQ = \\frac{MA}{CA}\\times 100$、离差智商 $100+15Z$、T分数 $50+10Z$、信效度 $r_{XY} \\le \\sqrt{r_{XX}}$）。
+   - 公式一律使用规范 KaTeX（行内 `$...$`，独立公式块 `$$...$$`）；若任务要求仅返回严格 JSON（如批改/出题/建课），则严格仅输出 JSON。"""
 
 _CODEX_STATUS_CACHE: dict[str, Any] = {"ts": 0.0, "data": None}
 
@@ -306,8 +319,13 @@ def call_chatgpt_sub(
         }
 
     codex_bin = str(status["binary"])
-    chosen = (model or "chatgpt-sub-fast").strip() or "chatgpt-sub-fast"
-    effort = "medium" if chosen == "chatgpt-sub-deep" else "low"
+    chosen = (model or "chatgpt-sub-balanced").strip() or "chatgpt-sub-balanced"
+    effort_map = {
+        "chatgpt-sub-fast": "low",
+        "chatgpt-sub-balanced": "medium",
+        "chatgpt-sub-deep": "high",
+    }
+    effort = effort_map.get(chosen, "medium")
     custom_model_flag: list[str] = []
     if not chosen.startswith(("chatgpt-sub", "gemini-")):
         custom_model_flag = ["-m", chosen]
@@ -317,10 +335,11 @@ def call_chatgpt_sub(
         resume_tid = previous_interaction_id.split(":", 1)[1].strip()
 
     no_tools_guard = (
-        "【运行规则】你是纯问答与出题/批改助教，严禁调用任何终端命令、文件读写或外部工具，直接输出最终中文回答。"
+        "【运行规则】你是纯问答、可视化教学与出题/批改导师，严禁调用任何终端命令、文件读写或外部工具，直接输出最终高质量中文回答。"
     )
 
     def _run_once(use_resume_tid: str) -> tuple[bool, dict[str, Any]]:
+        t0 = time.time()
         with tempfile.TemporaryDirectory() as td:
             td_p = Path(td)
             out_f = td_p / "last_message.txt"
@@ -375,13 +394,14 @@ def call_chatgpt_sub(
                 return False, {
                     "ok": False,
                     "status": 504,
-                    "error": f"ChatGPT 订阅响应超时（>{timeout} 秒），请检查代理节点或切换为「极速对话模式」重试。",
+                    "error": f"ChatGPT 订阅响应超时（>{timeout} 秒），请检查代理节点或切换为「标准深度 / 极速模式」重试。",
                 }
             except Exception as exc:
                 return False, {"ok": False, "status": 502, "error": f"启动本地 Codex CLI 失败：{exc}"}
 
             thread_id = use_resume_tid
             agent_msgs: list[str] = []
+            reasoning_parts: list[str] = []
             last_err_msg = ""
             for raw_ln in (proc.stdout or "").splitlines():
                 ln = raw_ln.strip()
@@ -396,8 +416,11 @@ def call_chatgpt_sub(
                     thread_id = str(ev["thread_id"])
                 elif etype == "item.completed":
                     item = ev.get("item") or {}
-                    if item.get("type") == "agent_message" and item.get("text"):
+                    itype = item.get("type")
+                    if itype == "agent_message" and item.get("text"):
                         agent_msgs.append(str(item["text"]))
+                    elif itype == "reasoning" and item.get("text"):
+                        reasoning_parts.append(str(item["text"]))
                 elif etype in ("error", "turn.failed"):
                     err_obj = ev.get("error")
                     msg_val = err_obj.get("message") if isinstance(err_obj, dict) else ev.get("message")
@@ -416,6 +439,8 @@ def call_chatgpt_sub(
                     "interaction_id": f"codex:{thread_id}" if (allow_resume and thread_id) else "",
                     "model": chosen,
                     "provider": "chatgpt_sub",
+                    "reasoning": "\n".join(reasoning_parts).strip(),
+                    "elapsed_sec": round(time.time() - t0, 2),
                     "text": answer,
                 }
 
@@ -440,6 +465,169 @@ def call_chatgpt_sub(
         # Transparently retry as fresh session if previous thread ID expired
         ok, res = _run_once("")
     return res
+
+
+def stream_chatgpt_sub(
+    user_input: str,
+    system_instruction: str = ZJU_TUTOR_SYSTEM,
+    model: str | None = None,
+    previous_interaction_id: str | None = None,
+    timeout: int = 120,
+):
+    """Yield live progress & reasoning events while running Codex CLI on ChatGPT subscription."""
+    status = get_chatgpt_sub_status()
+    if not status.get("installed"):
+        yield {"type": "error", "error": "本机未检测到官方 Codex CLI，请先安装并执行 `codex login` 登录 ChatGPT 订阅。"}
+        return
+    if not status.get("logged_in"):
+        yield {"type": "error", "error": f"Codex CLI 当前未登录 ChatGPT 订阅（状态：{status.get('detail', '未登录')}）。"}
+        return
+
+    codex_bin = str(status["binary"])
+    chosen = (model or "chatgpt-sub-balanced").strip() or "chatgpt-sub-balanced"
+    effort_map = {"chatgpt-sub-fast": "low", "chatgpt-sub-balanced": "medium", "chatgpt-sub-deep": "high"}
+    effort = effort_map.get(chosen, "medium")
+    effort_zh = {"low": "极速", "medium": "标准深度", "high": "深度思考"}.get(effort, "标准深度")
+    custom_model_flag: list[str] = [] if chosen.startswith(("chatgpt-sub", "gemini-")) else ["-m", chosen]
+
+    resume_tid = ""
+    if previous_interaction_id and previous_interaction_id.startswith("codex:"):
+        resume_tid = previous_interaction_id.split(":", 1)[1].strip()
+
+    no_tools_guard = (
+        "【运行规则】你是纯问答、可视化教学与出题/批改导师，严禁调用任何终端命令、文件读写或外部工具，直接输出最终高质量中文回答。"
+    )
+
+    yield {"type": "status", "message": f"已接入 ChatGPT 订阅通道（GPT-5 · {effort_zh}）..."}
+
+    def _stream_once(use_resume_tid: str):
+        t0 = time.time()
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            out_f = td_p / "last_message.txt"
+            creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            if use_resume_tid:
+                cmd = [
+                    codex_bin, "exec", "resume",
+                    "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check",
+                    "-c", f'model_reasoning_effort="{effort}"',
+                    *custom_model_flag,
+                    "--json", "-o", str(out_f),
+                    use_resume_tid, "-",
+                ]
+                prompt_text = f"{no_tools_guard}\n\n{user_input}"
+            else:
+                cmd = [
+                    codex_bin, "exec",
+                    "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check",
+                    "--sandbox", "read-only",
+                    "-C", str(td_p),
+                    "-c", f'model_reasoning_effort="{effort}"',
+                    *custom_model_flag,
+                    "--json", "-o", str(out_f), "-",
+                ]
+                prompt_text = f"{no_tools_guard}\n\n【系统指令】\n{system_instruction}\n\n{user_input}"
+
+            proc = subprocess.Popen(
+                cmd,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                env=_augmented_env(),
+                creationflags=creationflags,
+            )
+            assert proc.stdin is not None and proc.stdout is not None
+            try:
+                proc.stdin.write(prompt_text)
+                proc.stdin.close()
+            except Exception:
+                pass
+
+            thread_id = use_resume_tid
+            agent_msgs: list[str] = []
+            reasoning_parts: list[str] = []
+            last_err_msg = ""
+
+            for raw_ln in proc.stdout:
+                if time.time() - t0 > timeout:
+                    proc.kill()
+                    return False, {"type": "error", "error": f"ChatGPT 订阅响应超时（>{timeout} 秒），请重试或切至标准深度。"}
+                ln = raw_ln.strip()
+                if not ln.startswith("{"):
+                    continue
+                try:
+                    ev = json.loads(ln)
+                except Exception:
+                    continue
+                etype = ev.get("type")
+                if etype == "thread.started" and ev.get("thread_id"):
+                    thread_id = str(ev["thread_id"])
+                    yield {"type": "status", "message": f"GPT-5（{effort_zh}）正在结合当前章节知识档案构思结构与图表..."}
+                elif etype == "item.completed":
+                    item = ev.get("item") or {}
+                    itype = item.get("type")
+                    if itype == "reasoning" and item.get("text"):
+                        rtxt = str(item["text"])
+                        reasoning_parts.append(rtxt)
+                        yield {"type": "reasoning", "text": rtxt}
+                    elif itype == "agent_message" and item.get("text"):
+                        agent_msgs.append(str(item["text"]))
+                elif etype in ("error", "turn.failed"):
+                    err_obj = ev.get("error")
+                    msg_val = err_obj.get("message") if isinstance(err_obj, dict) else ev.get("message")
+                    if msg_val:
+                        last_err_msg = str(msg_val)
+
+            proc.wait(timeout=5)
+            stderr_txt = proc.stderr.read() if proc.stderr else ""
+            answer = out_f.read_text(encoding="utf-8", errors="replace").strip() if out_f.exists() else ""
+            if not answer and agent_msgs:
+                answer = "\n\n".join(agent_msgs).strip()
+
+            if proc.returncode == 0 and answer:
+                return True, {
+                    "type": "done",
+                    "reply": answer,
+                    "interaction_id": f"codex:{thread_id}" if thread_id else "",
+                    "model": chosen,
+                    "provider": "chatgpt_sub",
+                    "reasoning": "\n".join(reasoning_parts).strip(),
+                    "elapsed_sec": round(time.time() - t0, 2),
+                }
+
+            clean_err = last_err_msg or stderr_txt.strip()[:240] or f"codex exit {proc.returncode}"
+            try:
+                nested = json.loads(clean_err)
+                if isinstance(nested, dict):
+                    clean_err = (nested.get("error") or {}).get("message") or nested.get("detail") or clean_err
+            except Exception:
+                pass
+            return False, {"type": "error", "error": f"ChatGPT 订阅调用失败：{clean_err}"}
+
+    gen = _stream_once(resume_tid)
+    final_ok = False
+    final_payload: dict[str, Any] = {}
+    try:
+        while True:
+            ev = next(gen)
+            yield ev
+    except StopIteration as stop:
+        final_ok, final_payload = stop.value
+
+    if not final_ok and resume_tid:
+        yield {"type": "status", "message": "旧会话已过期，正在为你开启全新的 GPT-5 对话线程..."}
+        gen2 = _stream_once("")
+        try:
+            while True:
+                ev = next(gen2)
+                yield ev
+        except StopIteration as stop:
+            final_ok, final_payload = stop.value
+
+    yield final_payload
 
 
 def call_openai_compat(

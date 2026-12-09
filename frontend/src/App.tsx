@@ -408,14 +408,75 @@ export default function App() {
   );
 
   const aiPageContext = useMemo(() => {
-    const parts = [`当前页面：${tab}`, `当前科目：${selectedCourse}`];
-    if (selectedTopic) parts.push(`当前考点：${selectedTopic}`);
-    if (currentLessonObj) {
-      parts.push(`微课摘要：${currentLessonObj.plain_summary}`);
-      parts.push(`考场骨架：${currentLessonObj.exam_template}`);
+    const parts: string[] = [
+      `当前学习页面：${tab}`,
+      `当前科目：${selectedCourse}`,
+    ];
+    const courseLessons = lessons.filter((l) => l.course === selectedCourse);
+    if (courseLessons.length > 0) {
+      parts.push(`本课程全章节目录：${courseLessons.map((l, i) => `${i + 1}.${l.topic}`).join(' / ')}`);
     }
-    return parts.join('\n');
-  }, [tab, selectedCourse, selectedTopic, currentLessonObj]);
+    if (selectedTopic) parts.push(`当前聚焦章节：${selectedTopic}`);
+
+    const targetLesson = currentLessonObj || courseLessons[0] || null;
+    if (targetLesson) {
+      parts.push(`【微课核心机制】${targetLesson.plain_summary}`);
+      if (targetLesson.bilingual_key_points?.length) {
+        parts.push(`【本章双语得分要点】\n- ${targetLesson.bilingual_key_points.join('\n- ')}`);
+      }
+      if (targetLesson.confusable_pairs?.length) {
+        parts.push(
+          `【本章高频易混对】\n${targetLesson.confusable_pairs
+            .map((p) => `- ${p.a} vs ${p.b}：${p.diff}`)
+            .join('\n')}`
+        );
+      }
+      if (targetLesson.exam_template) {
+        parts.push(`【考场万能答题骨架】${targetLesson.exam_template}`);
+      }
+      if (targetLesson.worked_example?.prompt) {
+        parts.push(
+          `【代表例题与采分点】题干：${targetLesson.worked_example.prompt} | 采分点：${(targetLesson.worked_example.rubric || []).join('；')}`
+        );
+      }
+    }
+
+    const topicName = targetLesson?.topic || selectedTopic;
+    const topicTerms = glossary
+      .filter((g) => g.course === selectedCourse && (!topicName || g.topic === topicName))
+      .slice(0, 14);
+    if (topicTerms.length > 0) {
+      parts.push(
+        `【本章核心双语术语表】\n${topicTerms
+          .map((g) => `- ${g.zh} (${g.en}${g.abbr ? `, ${g.abbr}` : ''})：${g.plain_def}${g.exam_trap ? ` [易错坑：${g.exam_trap}]` : ''}`)
+          .join('\n')}`
+      );
+    }
+
+    const topicSlides = slides
+      .filter((s) => s.course === selectedCourse && (!topicName || s.topic === topicName))
+      .slice(0, 6);
+    if (topicSlides.length > 0) {
+      parts.push(
+        `【本校课件关键页摘录】\n${topicSlides
+          .map((s) => `- ${s.caption}${s.ocr_snippet ? `：${s.ocr_snippet.slice(0, 90)}` : ''}`)
+          .join('\n')}`
+      );
+    }
+
+    const topicPastQs = (pastExams?.questions || [])
+      .filter((q) => q.course === selectedCourse && (!topicName || q.topic === topicName))
+      .slice(0, 4);
+    if (topicPastQs.length > 0) {
+      parts.push(
+        `【本章本校历年真题样本】\n${topicPastQs
+          .map((q) => `- [${q.type}] ${q.prompt.slice(0, 110)}`)
+          .join('\n')}`
+      );
+    }
+
+    return parts.join('\n\n').slice(0, 3800);
+  }, [tab, selectedCourse, selectedTopic, currentLessonObj, lessons, glossary, slides, pastExams]);
 
   const activeCourseObj = courses.find((c) => c.name === selectedCourse);
   const zoneClass = `zone-${activeCourseObj?.accent || (selectedCourse === '认知心理学' ? 'mint' : selectedCourse === '发展心理学' ? 'coral' : 'sky')}`;

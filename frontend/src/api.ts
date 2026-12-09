@@ -40,12 +40,18 @@ export function getStoredAiPrefs(): StoredAiPrefs {
     }
     const rawProv = (localStorage.getItem('psystudio.ai_provider') || 'auto') as AiProvider;
     const provider: AiProvider = ['auto', 'chatgpt_sub', 'openai_compat', 'gemini'].includes(rawProv) ? rawProv : 'auto';
+    const savedSubRaw = localStorage.getItem('psystudio.chatgpt_sub_model');
+    // Upgrade legacy default 'chatgpt-sub-fast' unless user explicitly chose v2 tier
+    const subModel =
+      localStorage.getItem('psystudio.chatgpt_sub_v2') === '1' && savedSubRaw
+        ? savedSubRaw
+        : 'chatgpt-sub-balanced';
     return {
       provider,
       apiKey: localStorage.getItem('psystudio.gemini_key') || '',
       model: savedModel,
       baseUrl: localStorage.getItem('psystudio.gemini_base_url') || '',
-      subModel: localStorage.getItem('psystudio.chatgpt_sub_model') || 'chatgpt-sub-fast',
+      subModel,
       openaiBaseUrl: localStorage.getItem('psystudio.openai_base_url') || 'http://127.0.0.1:11434/v1',
       openaiModel: localStorage.getItem('psystudio.openai_model') || 'gpt-4o-mini',
       openaiKey: localStorage.getItem('psystudio.openai_key') || '',
@@ -56,7 +62,7 @@ export function getStoredAiPrefs(): StoredAiPrefs {
       apiKey: '',
       model: 'gemini-3.8-flash',
       baseUrl: '',
-      subModel: 'chatgpt-sub-fast',
+      subModel: 'chatgpt-sub-balanced',
       openaiBaseUrl: 'http://127.0.0.1:11434/v1',
       openaiModel: 'gpt-4o-mini',
       openaiKey: '',
@@ -220,11 +226,90 @@ export const api = {
   getAiStatus: (refresh?: boolean) => req<AiStatus>(refresh ? '/api/ai/status?refresh=1' : '/api/ai/status'),
   aiChat: (payload: { message: string; context?: string; model?: string; provider?: AiProvider; previous_interaction_id?: string }) => {
     const prefs = getStoredAiPrefs();
-    return req<{ reply: string; interaction_id: string; model: string; provider?: string; key_source: string }>('/api/ai/chat', {
+    return req<{
+      reply: string;
+      interaction_id: string;
+      model: string;
+      provider?: string;
+      reasoning?: string;
+      elapsed_sec?: number;
+      key_source: string;
+    }>('/api/ai/chat', {
       method: 'POST',
       headers: aiHeaders(payload.provider),
       body: JSON.stringify({ provider: prefs.provider, model: getPreferredModel(prefs), ...payload }),
     });
+  },
+  aiChatStream: async (
+    payload: { message: string; context?: string; model?: string; provider?: AiProvider; previous_interaction_id?: string },
+    callbacks?: { onStatus?: (msg: string) => void; onReasoning?: (txt: string) => void }
+  ): Promise<{
+    reply: string;
+    interaction_id: string;
+    model: string;
+    provider?: string;
+    reasoning?: string;
+    elapsed_sec?: number;
+  }> => {
+    const prefs = getStoredAiPrefs();
+    const res = await fetch('/api/ai/chat-stream', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...aiHeaders(payload.provider) },
+      body: JSON.stringify({ provider: prefs.provider, model: getPreferredModel(prefs), ...payload }),
+    });
+    const ct = res.headers.get('content-type') || '';
+    if (!res.ok) {
+      let msg = `HTTP ${res.status}`;
+      try {
+        const j = await res.json();
+        if (j?.error) msg = j.error;
+      } catch {}
+      throw new Error(msg);
+    }
+    if (!ct.includes('text/event-stream') || !res.body) {
+      const data = await res.json();
+      return data;
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    let finalRes: any = null;
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const chunks = buffer.split('\n\n');
+      buffer = chunks.pop() || '';
+      for (const rawChunk of chunks) {
+        const line = rawChunk
+          .split('\n')
+          .find((l) => l.startsWith('data:'));
+        if (!line) continue;
+        const jsonStr = line.slice(5).trim();
+        if (!jsonStr) continue;
+        let ev: any = null;
+        try {
+          ev = JSON.parse(jsonStr);
+        } catch {
+          continue;
+        }
+        if (ev.type === 'status' && ev.message) {
+          callbacks?.onStatus?.(ev.message);
+        } else if (ev.type === 'reasoning' && ev.text) {
+          callbacks?.onReasoning?.(ev.text);
+        } else if (ev.type === 'error') {
+          throw new Error(ev.error || 'AI 调用失败');
+        } else if (ev.type === 'done') {
+          finalRes = ev;
+        }
+      }
+    }
+    if (!finalRes) {
+      throw new Error('流式响应意外中断，请重试');
+    }
+    return finalRes;
   },
   aiGrade: (payload: { question_id: string; user_answer: string; model?: string }) => {
     const prefs = getStoredAiPrefs();

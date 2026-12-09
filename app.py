@@ -1709,7 +1709,7 @@ class TrainerHandler(BaseHTTPRequestHandler):
             if not msg:
                 return self._send_json(400, {"error": "请输入要提问的内容"})
             ctx = str(body.get("context") or "").strip()
-            full_input = f"【学生当前正在学习的页面上下文】\n{ctx}\n\n【学生提问】\n{msg}" if ctx else msg
+            full_input = f"【学生当前章节知识档案（优先锚定本校考纲与课件内容）】\n{ctx}\n\n【学生提问】\n{msg}" if ctx else msg
             res = ai_client.call_ai(
                 user_input=full_input,
                 provider=eff_provider,
@@ -1726,8 +1726,76 @@ class TrainerHandler(BaseHTTPRequestHandler):
                 "interaction_id": res.get("interaction_id", ""),
                 "model": res.get("model", ""),
                 "provider": res.get("provider", eff_provider),
+                "reasoning": res.get("reasoning", ""),
+                "elapsed_sec": res.get("elapsed_sec", 0),
                 "key_source": eff_provider if eff_provider != "gemini" else key_src,
             })
+
+        if path == "/api/ai/chat-stream":
+            req_provider = str(self.headers.get("X-Ai-Provider") or body.get("provider") or "auto").strip()
+            eff_provider = ai_client.resolve_provider(req_provider)
+            header_key = self.headers.get("X-Ai-Api-Key") or self.headers.get("X-Gemini-Api-Key")
+            api_key, key_src = ai_client.resolve_api_key(header_key)
+            if eff_provider == "gemini" and not api_key:
+                return self._send_json(400, {"error": "尚未配置 Gemini API Key。你也可以在右上角「设置」中切换为「ChatGPT 订阅额度直连（零 API 费）」。"})
+            msg = str(body.get("message") or "").strip()
+            if not msg:
+                return self._send_json(400, {"error": "请输入要提问的内容"})
+            ctx = str(body.get("context") or "").strip()
+            full_input = f"【学生当前章节知识档案（优先锚定本校考纲与课件内容）】\n{ctx}\n\n【学生提问】\n{msg}" if ctx else msg
+
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("X-Accel-Buffering", "no")
+            self.end_headers()
+
+            def _emit(payload: dict[str, Any]) -> None:
+                chunk = f"data: {json.dumps(payload, ensure_ascii=False)}\n\n".encode("utf-8")
+                self.wfile.write(chunk)
+                self.wfile.flush()
+
+            try:
+                if eff_provider == "chatgpt_sub":
+                    for ev in ai_client.stream_chatgpt_sub(
+                        user_input=full_input,
+                        model=body.get("model"),
+                        previous_interaction_id=body.get("previous_interaction_id") or None,
+                    ):
+                        _emit(ev)
+                else:
+                    _emit({"type": "status", "message": "正在请求云端模型并组织结构化图表..."})
+                    t0 = time.time()
+                    res = ai_client.call_ai(
+                        user_input=full_input,
+                        provider=eff_provider,
+                        api_key=header_key if eff_provider == "openai_compat" else api_key,
+                        model=body.get("model"),
+                        previous_interaction_id=body.get("previous_interaction_id") or None,
+                        base_url=self.headers.get("X-Ai-Base-Url") or self.headers.get("X-Gemini-Base-Url") or None,
+                        allow_resume=True,
+                    )
+                    if res.get("ok"):
+                        _emit({
+                            "type": "done",
+                            "reply": res["text"],
+                            "interaction_id": res.get("interaction_id", ""),
+                            "model": res.get("model", ""),
+                            "provider": res.get("provider", eff_provider),
+                            "reasoning": res.get("reasoning", ""),
+                            "elapsed_sec": round(time.time() - t0, 2),
+                            "key_source": eff_provider if eff_provider != "gemini" else key_src,
+                        })
+                    else:
+                        _emit({"type": "error", "error": res.get("error", "AI 调用失败")})
+            except BrokenPipeError:
+                pass
+            except Exception as exc:
+                try:
+                    _emit({"type": "error", "error": f"流式响应异常：{exc}"})
+                except Exception:
+                    pass
+            return
 
         if path == "/api/ai/grade":
             req_provider = str(self.headers.get("X-Ai-Provider") or body.get("provider") or "auto").strip()
