@@ -12,66 +12,76 @@ Write-Host "[1/4] Generating multi-res Windows icon..."
 & $VenvPy (Join-Path $Root "scripts\generate_app_icon.py")
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-Write-Host "[2/4] Cleaning previous build/release output..."
+Write-Host "[2/4] Cleaning previous build/release output (preserving UserData)..."
 $BuildWork = Join-Path $Root "build_desktop"
 $ReleaseDir = Join-Path $Root "release"
-if (Test-Path $BuildWork) { Remove-Item -Recurse -Force $BuildWork }
-if (Test-Path (Join-Path $ReleaseDir "UniSprintStudio")) { Remove-Item -Recurse -Force (Join-Path $ReleaseDir "UniSprintStudio") }
-New-Item -ItemType Directory -Force -Path $ReleaseDir | Out-Null
+$AppOutDir = Join-Path $ReleaseDir "UniSprintStudio"
+$UserDataDir = Join-Path $AppOutDir "UserData"
+$UserDataBackup = Join-Path $ReleaseDir "_UserData_Preserve"
+if (Test-Path $UserDataDir) {
+    if (Test-Path $UserDataBackup) { Remove-Item -Recurse -Force $UserDataBackup }
+    Move-Item -Path $UserDataDir -Destination $UserDataBackup -Force
+    Write-Host "  Preserved existing UserData (DB + saved preferences)!"
+}
 
-Write-Host "[3/4] Packaging UniSprintStudio.exe via PyInstaller (--onedir --windowed)..."
-$env:PYINSTALLER_CONFIG_DIR = "D:\AntigravityProjects\.pyinstaller-cache"
-$ArgsList = @(
-    "-m", "PyInstaller",
-    "--noconfirm",
-    "--clean",
-    "--onedir",
-    "--windowed",
-    "--name", "UniSprintStudio",
-    "--icon", (Join-Path $Root "assets\icon.ico"),
-    "--distpath", $ReleaseDir,
-    "--workpath", $BuildWork,
-    "--specpath", $BuildWork,
-    "--add-data", "$Root\frontend\dist;frontend\dist",
-    "--add-data", "$Root\data\seed.json;data",
-    "--add-data", "$Root\data\micro_lessons.json;data",
-    "--add-data", "$Root\data\glossary.json;data",
-    "--add-data", "$Root\data\exam_papers.json;data",
-    "--add-data", "$Root\data\slides_catalog.json;data",
-    "--add-data", "$Root\data\past_exams_archive.json;data",
-    "--add-data", "$Root\data\cheatsheets.json;data",
-    "--add-data", "$Root\data\videos_seed.json;data",
-    "--add-data", "$Root\data\generated_videos.json;data",
-    "--add-data", "$Root\static;static",
-    "--add-data", "$Root\assets\icon.ico;assets",
-    "--add-data", "D:\AntigravityProjects\.tts-models\matcha-icefall-zh-baker;tts_models\matcha-icefall-zh-baker",
-    "--add-data", "D:\AntigravityProjects\.tts-models\vocos-22khz-univ.onnx;tts_models",
-    "--hidden-import", "webview.platforms.edgechromium",
-    "--hidden-import", "webview.platforms.winforms",
-    "--hidden-import", "clr",
-    "--hidden-import", "pymupdf",
-    "--hidden-import", "fitz",
-    "--hidden-import", "docx",
-    "--hidden-import", "pptx",
-    "--hidden-import", "video_engine",
-    "--collect-all", "webview",
-    "--collect-all", "pythonnet",
-    "--collect-all", "clr_loader",
-    "--collect-all", "sherpa_onnx",
-    "--collect-all", "imageio_ffmpeg",
-    "--exclude-module", "tkinter",
-    "--exclude-module", "unittest",
-    "--exclude-module", "pytest",
-    "--exclude-module", "matplotlib",
-    "--exclude-module", "scipy",
-    (Join-Path $Root "desktop_app.py")
-)
+try {
+    if (Test-Path $BuildWork) { Remove-Item -Recurse -Force $BuildWork }
+    if (Test-Path $AppOutDir) { Remove-Item -Recurse -Force $AppOutDir }
+    New-Item -ItemType Directory -Force -Path $ReleaseDir | Out-Null
 
-& $VenvPy @ArgsList
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    Write-Host "[3/4] Packaging UniSprintStudio.exe via PyInstaller (--onedir --windowed)..."
+    $env:PYINSTALLER_CONFIG_DIR = "D:\AntigravityProjects\.pyinstaller-cache"
+    $ArgsList = @(
+        "-m", "PyInstaller",
+        "--noconfirm",
+        "--clean",
+        "--onedir",
+        "--windowed",
+        "--name", "UniSprintStudio",
+        "--icon", (Join-Path $Root "assets\icon.ico"),
+        "--distpath", $ReleaseDir,
+        "--workpath", $BuildWork,
+        "--specpath", $BuildWork,
+        "--add-data", "$Root\frontend\dist;frontend\dist",
+        "--add-data", "$Root\data\seed.json;data",
+        "--add-data", "$Root\data\micro_lessons.json;data",
+        "--add-data", "$Root\data\glossary.json;data",
+        "--add-data", "$Root\data\exam_papers.json;data",
+        "--add-data", "$Root\data\slides_catalog.json;data",
+        "--add-data", "$Root\data\past_exams_archive.json;data",
+        "--add-data", "$Root\data\cheatsheets.json;data",
+        "--add-data", "$Root\data\videos_seed.json;data",
+        "--add-data", "$Root\data\generated_videos.json;data",
+        "--add-data", "$Root\static;static",
+        "--add-data", "$Root\assets\icon.ico;assets",
+        "--add-data", "D:\AntigravityProjects\.tts-models\matcha-icefall-zh-baker;tts_models\matcha-icefall-zh-baker",
+        "--add-data", "D:\AntigravityProjects\.tts-models\vocos-22khz-univ.onnx;tts_models",
+        "--hidden-import", "webview.platforms.edgechromium",
+        "--hidden-import", "webview.platforms.winforms",
+        "--hidden-import", "clr",
+        "--hidden-import", "pymupdf",
+        "--hidden-import", "fitz",
+        "--hidden-import", "docx",
+        "--hidden-import", "pptx",
+        "--hidden-import", "video_engine",
+        "--collect-all", "webview",
+        "--collect-all", "pythonnet",
+        "--collect-all", "clr_loader",
+        "--collect-all", "sherpa_onnx",
+        "--collect-all", "imageio_ffmpeg",
+        "--exclude-module", "tkinter",
+        "--exclude-module", "unittest",
+        "--exclude-module", "pytest",
+        "--exclude-module", "matplotlib",
+        "--exclude-module", "scipy",
+        (Join-Path $Root "desktop_app.py")
+    )
 
-Write-Host "[4/4] Creating one-click Desktop Shortcut helper and Portable ZIP..."
-$ShortcutHelper = @'
+    & $VenvPy @ArgsList
+    if ($LASTEXITCODE -ne 0) { throw "PyInstaller exited with code $LASTEXITCODE" }
+
+    Write-Host "[4/4] Creating one-click Desktop Shortcut helper and Portable ZIP..."
+    $ShortcutHelper = @'
 $WshShell = New-Object -ComObject WScript.Shell
 $Desktop = [Environment]::GetFolderPath("Desktop")
 $Shortcut = $WshShell.CreateShortcut((Join-Path $Desktop "UniSprint Studio.lnk"))
@@ -83,12 +93,20 @@ $Shortcut.Description = "UniSprint Studio - 大学专业课速通工作台（离
 $Shortcut.Save()
 Write-Host "已成功在桌面创建 UniSprint Studio 快捷方式！"
 '@
-$AppOutDir = Join-Path $ReleaseDir "UniSprintStudio"
-Set-Content -Path (Join-Path $AppOutDir "创建桌面快捷方式.ps1") -Value $ShortcutHelper -Encoding UTF8
+    Set-Content -Path (Join-Path $AppOutDir "创建桌面快捷方式.ps1") -Value $ShortcutHelper -Encoding UTF8
 
-$ZipPath = Join-Path $ReleaseDir "UniSprintStudio-Windows-Portable.zip"
-if (Test-Path $ZipPath) { Remove-Item -Force $ZipPath }
-Compress-Archive -Path $AppOutDir -DestinationPath $ZipPath -CompressionLevel Optimal
+    $ZipPath = Join-Path $ReleaseDir "UniSprintStudio-Windows-Portable.zip"
+    if (Test-Path $ZipPath) { Remove-Item -Force $ZipPath }
+    Compress-Archive -Path $AppOutDir -DestinationPath $ZipPath -CompressionLevel Optimal
+} finally {
+    if (Test-Path $UserDataBackup) {
+        New-Item -ItemType Directory -Force -Path $AppOutDir | Out-Null
+        if (!(Test-Path $UserDataDir)) {
+            Move-Item -Path $UserDataBackup -Destination $UserDataDir -Force
+            Write-Host "  Restored preserved UserData back into $UserDataDir"
+        }
+    }
+}
 
 Write-Host "BUILD COMPLETE: $AppOutDir\UniSprintStudio.exe"
 Write-Host "PORTABLE ZIP:   $ZipPath"

@@ -1,5 +1,6 @@
 import type {
   AiGradeResult,
+  AiProvider,
   AiStatus,
   CheatSheetsData,
   CourseItem,
@@ -19,28 +20,75 @@ import type {
   SubmitResult,
 } from './types';
 
-export function getStoredAiPrefs(): { apiKey: string; model: string; baseUrl: string } {
+export interface StoredAiPrefs {
+  provider: AiProvider;
+  apiKey: string;
+  model: string;
+  baseUrl: string;
+  subModel: string;
+  openaiBaseUrl: string;
+  openaiModel: string;
+  openaiKey: string;
+}
+
+export function getStoredAiPrefs(): StoredAiPrefs {
   try {
     let savedModel = localStorage.getItem('psystudio.gemini_model') || 'gemini-3.8-flash';
     if (savedModel === 'gemini-4-argon') {
       savedModel = 'gemini-4-carbon';
       localStorage.setItem('psystudio.gemini_model', savedModel);
     }
+    const rawProv = (localStorage.getItem('psystudio.ai_provider') || 'auto') as AiProvider;
+    const provider: AiProvider = ['auto', 'chatgpt_sub', 'openai_compat', 'gemini'].includes(rawProv) ? rawProv : 'auto';
     return {
+      provider,
       apiKey: localStorage.getItem('psystudio.gemini_key') || '',
       model: savedModel,
       baseUrl: localStorage.getItem('psystudio.gemini_base_url') || '',
+      subModel: localStorage.getItem('psystudio.chatgpt_sub_model') || 'chatgpt-sub-fast',
+      openaiBaseUrl: localStorage.getItem('psystudio.openai_base_url') || 'http://127.0.0.1:11434/v1',
+      openaiModel: localStorage.getItem('psystudio.openai_model') || 'gpt-4o-mini',
+      openaiKey: localStorage.getItem('psystudio.openai_key') || '',
     };
   } catch {
-    return { apiKey: '', model: 'gemini-3.8-flash', baseUrl: '' };
+    return {
+      provider: 'auto',
+      apiKey: '',
+      model: 'gemini-3.8-flash',
+      baseUrl: '',
+      subModel: 'chatgpt-sub-fast',
+      openaiBaseUrl: 'http://127.0.0.1:11434/v1',
+      openaiModel: 'gpt-4o-mini',
+      openaiKey: '',
+    };
   }
 }
 
-function aiHeaders(): Record<string, string> {
-  const { apiKey, baseUrl } = getStoredAiPrefs();
-  const h: Record<string, string> = {};
-  if (apiKey.trim()) h['X-Gemini-Api-Key'] = apiKey.trim();
-  if (baseUrl.trim()) h['X-Gemini-Base-Url'] = baseUrl.trim();
+function getPreferredModel(prefs: StoredAiPrefs): string {
+  if (prefs.provider === 'chatgpt_sub') return prefs.subModel;
+  if (prefs.provider === 'openai_compat') return prefs.openaiModel;
+  if (prefs.provider === 'gemini') return prefs.model;
+  // In 'auto' mode, send subModel if chatgpt_sub is active on server (backend ignores chatgpt-sub* if falling back to gemini)
+  return prefs.subModel || prefs.model;
+}
+
+function aiHeaders(overrideProvider?: AiProvider): Record<string, string> {
+  const prefs = getStoredAiPrefs();
+  const provider = overrideProvider || prefs.provider;
+  const h: Record<string, string> = { 'X-Ai-Provider': provider };
+  if (provider === 'openai_compat') {
+    if (prefs.openaiKey.trim()) h['X-Ai-Api-Key'] = prefs.openaiKey.trim();
+    if (prefs.openaiBaseUrl.trim()) h['X-Ai-Base-Url'] = prefs.openaiBaseUrl.trim();
+  } else {
+    if (prefs.apiKey.trim()) {
+      h['X-Gemini-Api-Key'] = prefs.apiKey.trim();
+      h['X-Ai-Api-Key'] = prefs.apiKey.trim();
+    }
+    if (prefs.baseUrl.trim()) {
+      h['X-Gemini-Base-Url'] = prefs.baseUrl.trim();
+      h['X-Ai-Base-Url'] = prefs.baseUrl.trim();
+    }
+  }
   return h;
 }
 
@@ -135,12 +183,14 @@ export const api = {
     }),
   deleteVideo: (id: string) =>
     req<{ ok: boolean }>('/api/videos/delete', { method: 'POST', body: JSON.stringify({ id }) }),
-  aiBootstrapUnit: (payload: { course: string; topic: string; raw_notes: string; model?: string; slide_ids?: string[] }) =>
-    req<{ ok: boolean; lesson: MicroLesson; glossary_added: number; questions_added: number }>('/api/ai/bootstrap-unit', {
+  aiBootstrapUnit: (payload: { course: string; topic: string; raw_notes: string; model?: string; slide_ids?: string[] }) => {
+    const prefs = getStoredAiPrefs();
+    return req<{ ok: boolean; lesson: MicroLesson; glossary_added: number; questions_added: number }>('/api/ai/bootstrap-unit', {
       method: 'POST',
       headers: aiHeaders(),
-      body: JSON.stringify({ model: getStoredAiPrefs().model, ...payload }),
-    }),
+      body: JSON.stringify({ provider: prefs.provider, model: getPreferredModel(prefs), ...payload }),
+    });
+  },
   getMicroLessons: () => req<MicroLesson[]>('/api/micro-lessons'),
   getPastExams: () => req<PastExamsPayload>('/api/past-exams'),
   getCheatsheets: () => req<CheatSheetsData>('/api/cheatsheets'),
@@ -167,25 +217,31 @@ export const api = {
     req<{ ok: boolean; code: string; updated_at: string; bundle: Record<string, unknown> }>(
       `/api/sync/pull?code=${encodeURIComponent(code)}`
     ),
-  getAiStatus: () => req<AiStatus>('/api/ai/status'),
-  aiChat: (payload: { message: string; context?: string; model?: string; previous_interaction_id?: string }) =>
-    req<{ reply: string; interaction_id: string; model: string; key_source: string }>('/api/ai/chat', {
+  getAiStatus: (refresh?: boolean) => req<AiStatus>(refresh ? '/api/ai/status?refresh=1' : '/api/ai/status'),
+  aiChat: (payload: { message: string; context?: string; model?: string; provider?: AiProvider; previous_interaction_id?: string }) => {
+    const prefs = getStoredAiPrefs();
+    return req<{ reply: string; interaction_id: string; model: string; provider?: string; key_source: string }>('/api/ai/chat', {
+      method: 'POST',
+      headers: aiHeaders(payload.provider),
+      body: JSON.stringify({ provider: prefs.provider, model: getPreferredModel(prefs), ...payload }),
+    });
+  },
+  aiGrade: (payload: { question_id: string; user_answer: string; model?: string }) => {
+    const prefs = getStoredAiPrefs();
+    return req<AiGradeResult>('/api/ai/grade', {
       method: 'POST',
       headers: aiHeaders(),
-      body: JSON.stringify({ model: getStoredAiPrefs().model, ...payload }),
-    }),
-  aiGrade: (payload: { question_id: string; user_answer: string; model?: string }) =>
-    req<AiGradeResult>('/api/ai/grade', {
+      body: JSON.stringify({ provider: prefs.provider, model: getPreferredModel(prefs), ...payload }),
+    });
+  },
+  aiGenerateVariant: (payload: { course: string; topic: string; base_prompt?: string; model?: string }) => {
+    const prefs = getStoredAiPrefs();
+    return req<{ ok: boolean; draft: any }>('/api/ai/generate-variant', {
       method: 'POST',
       headers: aiHeaders(),
-      body: JSON.stringify({ model: getStoredAiPrefs().model, ...payload }),
-    }),
-  aiGenerateVariant: (payload: { course: string; topic: string; base_prompt?: string; model?: string }) =>
-    req<{ ok: boolean; draft: any }>('/api/ai/generate-variant', {
-      method: 'POST',
-      headers: aiHeaders(),
-      body: JSON.stringify({ model: getStoredAiPrefs().model, ...payload }),
-    }),
+      body: JSON.stringify({ provider: prefs.provider, model: getPreferredModel(prefs), ...payload }),
+    });
+  },
   getNextQuestion: (params: { course?: string; topic?: string; mode?: string }) => {
     const q = new URLSearchParams();
     if (params.course) q.set('course', params.course);

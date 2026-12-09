@@ -254,10 +254,23 @@ export interface StarredItem {
   created_at: string;
 }
 
+export type AiProvider = 'auto' | 'chatgpt_sub' | 'openai_compat' | 'gemini';
+
+export interface ChatGptSubStatus {
+  installed: boolean;
+  logged_in: boolean;
+  mode: string;
+  detail: string;
+  binary: string;
+}
+
 export interface AiStatus {
   server_key_configured: boolean;
+  default_provider?: 'chatgpt_sub' | 'gemini';
   default_model: string;
   supported_models: { id: string; label: string }[];
+  chatgpt_sub_models?: { id: string; label: string }[];
+  chatgpt_sub?: ChatGptSubStatus;
 }
 
 export interface AiGradeResult {

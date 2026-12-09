@@ -12,6 +12,7 @@ import os
 import sys
 import threading
 import time
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -53,6 +54,7 @@ def _wait_for_health(url: str, timeout_sec: float = 10.0) -> bool:
 class DesktopBridge:
     def __init__(self, data_dir: Path) -> None:
         self._data_dir = data_dir
+        self._chatgpt_window = None
 
     def open_data_folder(self) -> dict:
         self._data_dir.mkdir(parents=True, exist_ok=True)
@@ -60,8 +62,38 @@ class DesktopBridge:
             os.startfile(str(self._data_dir))  # type: ignore[attr-defined]
         return {"ok": True, "path": str(self._data_dir)}
 
+    def open_chatgpt_window(self, prompt: str = "") -> dict:
+        """Open (or navigate) a docked native WebView2 companion window to official ChatGPT web chat."""
+        import webview
+
+        clean = (prompt or "").strip()[:3600]
+        url = (
+            f"https://chatgpt.com/?q={urllib.parse.quote(clean, safe='')}"
+            if clean
+            else "https://chatgpt.com/"
+        )
+        win = self._chatgpt_window
+        if win is not None and win in webview.windows:
+            try:
+                win.load_url(url)
+                win.show()
+                return {"ok": True, "reused": True, "url": url}
+            except Exception:
+                self._chatgpt_window = None
+
+        self._chatgpt_window = webview.create_window(
+            title="ChatGPT 订阅伴随窗 · UniSprint Studio",
+            url=url,
+            width=540,
+            height=840,
+            min_size=(400, 560),
+            resizable=True,
+            text_select=True,
+        )
+        return {"ok": True, "reused": False, "url": url}
+
     def get_app_info(self) -> dict:
-        return {"app": "UniSprint Studio", "version": "2.0.0", "data_dir": str(self._data_dir)}
+        return {"app": "UniSprint Studio", "version": "2.1.0", "data_dir": str(self._data_dir)}
 
 
 def main() -> None:

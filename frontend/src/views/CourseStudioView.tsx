@@ -206,7 +206,7 @@ export const CourseStudioView: React.FC<CourseStudioViewProps> = ({
       setUploadedSlideIds([]);
       onRefreshAll();
     } catch (err: any) {
-      toast(err.message || 'AI 一键建课失败（免费层请确认助教模型为 Gemini 3.8 Flash）', 'warn');
+      toast(err.message || 'AI 一键建课失败（请在右下角助教设置检查 ChatGPT 订阅或 API 配置）', 'warn');
     } finally {
       setBusy(false);
     }
@@ -350,7 +350,7 @@ export const CourseStudioView: React.FC<CourseStudioViewProps> = ({
               课程工坊：下学期任意专业课一键套用同款速通体系
             </h1>
             <p className="text-xs text-[var(--text-secondary)] mt-1 max-w-2xl leading-relaxed">
-              无需改一行代码——新建课程、贴入讲义由 Gemini 一键提炼微课+双语词+变式题、每单元自动生成 90 秒配音动态短视频并支持内嵌 B站/YouTube 短视频，或一键导入导出便携课程包。
+              无需改一行代码——新建课程、贴入讲义由 AI（支持 ChatGPT 订阅直连 / Gemini）一键提炼微课+双语词+变式题、每单元自动生成 90 秒配音动态短视频并支持内嵌 B站/YouTube 短视频，或一键导入导出便携课程包。
             </p>
           </div>
 
@@ -575,7 +575,7 @@ export const CourseStudioView: React.FC<CourseStudioViewProps> = ({
                     : { background: 'var(--bg-soft)', borderColor: 'var(--line)', color: 'var(--text-secondary)' }
                 }
               >
-                <Sparkles className="w-3.5 h-3.5" /> Gemini AI 讲义一键建课（推荐）
+                <Sparkles className="w-3.5 h-3.5" /> AI 讲义一键建课（支持 ChatGPT 订阅 · 推荐）
               </button>
               <button
                 type="button"
@@ -632,7 +632,7 @@ export const CourseStudioView: React.FC<CourseStudioViewProps> = ({
                 </span>
               </div>
               <div className="text-[11px] text-[var(--text-secondary)]">
-                自动提取讲义文字并渲染高清课件页图，可直接纯离线一键生成微课，或交给下方 Gemini 深度提炼。
+                自动提取讲义文字并渲染高清课件页图，可直接纯离线一键生成微课，或交给下方 AI 深度提炼。
                 {uploadedSlideIds.length > 0 && (
                   <strong className="ml-1.5" style={{ color: 'var(--dio-mint-deep)' }}>
                     （已绑定 {uploadedSlideIds.length} 张高清课件图）
@@ -656,7 +656,7 @@ export const CourseStudioView: React.FC<CourseStudioViewProps> = ({
                 />
               </label>
               <label className="dh-btn dh-btn-secondary !min-h-[34px] !px-3.5 !text-xs cursor-pointer">
-                提取文字给 Gemini 提炼
+                提取文字给 AI 提炼
                 <input
                   type="file"
                   disabled={ingesting}
@@ -676,7 +676,7 @@ export const CourseStudioView: React.FC<CourseStudioViewProps> = ({
             <form onSubmit={handleAiBootstrap} className="space-y-3">
               <label className="block space-y-1">
                 <span className="text-[var(--text-muted)]">
-                  粘贴该章的 PPT 文字 / 语音转录 / 教材提纲（Gemini 将自动生成 3 分钟双语微课 + 高频术语 + 练习题直接入库）
+                  粘贴该章的 PPT 文字 / 语音转录 / 教材提纲（AI 将自动生成 3 分钟双语微课 + 高频术语 + 练习题直接入库）
                 </span>
                 <textarea
                   rows={8}
@@ -694,7 +694,7 @@ export const CourseStudioView: React.FC<CourseStudioViewProps> = ({
                 style={{ background: 'var(--dio-amber-deep)', color: 'var(--dio-white)' }}
               >
                 <Sparkles className="w-4 h-4" />
-                {busy ? 'Gemini 正在提炼微课、双语词与真题...' : '一键提炼并写入正式课程库'}
+                {busy ? 'AI 正在提炼微课、双语词与真题...' : '一键提炼并写入正式课程库'}
               </button>
             </form>
           ) : (

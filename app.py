@@ -1385,10 +1385,15 @@ class TrainerHandler(BaseHTTPRequestHandler):
 
         if path == "/api/ai/status":
             _, src = ai_client.resolve_api_key()
+            sub_status = ai_client.get_chatgpt_sub_status(force_refresh=(qs.get("refresh") == ["1"]))
+            default_provider = "chatgpt_sub" if sub_status.get("logged_in") else "gemini"
             return self._send_json(200, {
                 "server_key_configured": src == "server",
+                "default_provider": default_provider,
                 "default_model": ai_client.DEFAULT_MODEL,
                 "supported_models": ai_client.SUPPORTED_MODELS,
+                "chatgpt_sub_models": ai_client.CHATGPT_SUB_MODELS,
+                "chatgpt_sub": sub_status,
             })
 
         if path == "/api/overview":
@@ -1694,34 +1699,43 @@ class TrainerHandler(BaseHTTPRequestHandler):
             return self._send_json(200, {"ok": True, "code": code, "updated_at": now_s})
 
         if path == "/api/ai/chat":
-            api_key, key_src = ai_client.resolve_api_key(self.headers.get("X-Gemini-Api-Key"))
-            if not api_key:
-                return self._send_json(400, {"error": "尚未配置 Gemini API Key。请在右上角「设置」中粘贴你的 Gemini Key，或在 Render 环境变量中设置 GEMINI_API_KEY。"})
+            req_provider = str(self.headers.get("X-Ai-Provider") or body.get("provider") or "auto").strip()
+            eff_provider = ai_client.resolve_provider(req_provider)
+            header_key = self.headers.get("X-Ai-Api-Key") or self.headers.get("X-Gemini-Api-Key")
+            api_key, key_src = ai_client.resolve_api_key(header_key)
+            if eff_provider == "gemini" and not api_key:
+                return self._send_json(400, {"error": "尚未配置 Gemini API Key。你也可以在右上角「设置」中切换为「ChatGPT 订阅额度直连（零 API 费）」。"})
             msg = str(body.get("message") or "").strip()
             if not msg:
                 return self._send_json(400, {"error": "请输入要提问的内容"})
             ctx = str(body.get("context") or "").strip()
             full_input = f"【学生当前正在学习的页面上下文】\n{ctx}\n\n【学生提问】\n{msg}" if ctx else msg
-            res = ai_client.call_gemini(
-                api_key=api_key,
+            res = ai_client.call_ai(
                 user_input=full_input,
+                provider=eff_provider,
+                api_key=header_key if eff_provider == "openai_compat" else api_key,
                 model=body.get("model"),
                 previous_interaction_id=body.get("previous_interaction_id") or None,
-                base_url=self.headers.get("X-Gemini-Base-Url") or None,
+                base_url=self.headers.get("X-Ai-Base-Url") or self.headers.get("X-Gemini-Base-Url") or None,
+                allow_resume=True,
             )
             if not res.get("ok"):
                 return self._send_json(int(res.get("status", 502)), {"error": res.get("error", "AI 调用失败")})
             return self._send_json(200, {
                 "reply": res["text"],
-                "interaction_id": res["interaction_id"],
-                "model": res["model"],
-                "key_source": key_src,
+                "interaction_id": res.get("interaction_id", ""),
+                "model": res.get("model", ""),
+                "provider": res.get("provider", eff_provider),
+                "key_source": eff_provider if eff_provider != "gemini" else key_src,
             })
 
         if path == "/api/ai/grade":
-            api_key, _ = ai_client.resolve_api_key(self.headers.get("X-Gemini-Api-Key"))
-            if not api_key:
-                return self._send_json(400, {"error": "请先配置 Gemini API Key 再使用智能批改"})
+            req_provider = str(self.headers.get("X-Ai-Provider") or body.get("provider") or "auto").strip()
+            eff_provider = ai_client.resolve_provider(req_provider)
+            header_key = self.headers.get("X-Ai-Api-Key") or self.headers.get("X-Gemini-Api-Key")
+            api_key, _ = ai_client.resolve_api_key(header_key)
+            if eff_provider == "gemini" and not api_key:
+                return self._send_json(400, {"error": "请先在右下角助教设置中选择「ChatGPT 订阅额度」或配置 Gemini API Key"})
             qid = str(body.get("question_id") or "")
             user_ans = str(body.get("user_answer") or "").strip()
             if not qid or not user_ans:
@@ -1742,7 +1756,14 @@ class TrainerHandler(BaseHTTPRequestHandler):
                 f'{{"matched_indices": [命中的采分点整数索引], "score": 命中数, "max_score": {max(1, len(rubric))}, '
                 f'"feedback": "2句精准点评", "missing_keywords": ["漏掉的核心术语或要点"], "upgrade_sentence": "补上这句话即可拿满分"}}'
             )
-            res = ai_client.call_gemini(api_key=api_key, user_input=grade_prompt, model=body.get("model"))
+            res = ai_client.call_ai(
+                user_input=grade_prompt,
+                provider=eff_provider,
+                api_key=header_key if eff_provider == "openai_compat" else api_key,
+                model=body.get("model"),
+                base_url=self.headers.get("X-Ai-Base-Url") or self.headers.get("X-Gemini-Base-Url") or None,
+                allow_resume=False,
+            )
             if not res.get("ok"):
                 return self._send_json(int(res.get("status", 502)), {"error": res.get("error", "AI 批改失败")})
             parsed = ai_client.parse_json_block(res["text"])
@@ -1766,9 +1787,12 @@ class TrainerHandler(BaseHTTPRequestHandler):
             })
 
         if path == "/api/ai/generate-variant":
-            api_key, _ = ai_client.resolve_api_key(self.headers.get("X-Gemini-Api-Key"))
-            if not api_key:
-                return self._send_json(400, {"error": "请先配置 Gemini API Key 再生成变式题"})
+            req_provider = str(self.headers.get("X-Ai-Provider") or body.get("provider") or "auto").strip()
+            eff_provider = ai_client.resolve_provider(req_provider)
+            header_key = self.headers.get("X-Ai-Api-Key") or self.headers.get("X-Gemini-Api-Key")
+            api_key, _ = ai_client.resolve_api_key(header_key)
+            if eff_provider == "gemini" and not api_key:
+                return self._send_json(400, {"error": "请先选择「ChatGPT 订阅额度」或配置 Gemini API Key 再生成变式题"})
             course = str(body.get("course") or "认知心理学")
             topic = str(body.get("topic") or "")
             base_prompt = str(body.get("base_prompt") or "")
@@ -1780,9 +1804,16 @@ class TrainerHandler(BaseHTTPRequestHandler):
                 f'{{"id": "{vid}", "course": "{course}", "topic": "{topic}", "type": "choice", "difficulty": "transfer", '
                 f'"blind_test": false, "prompt": "题干", "options": ["A选项","B选项","C选项","D选项"], '
                 f'"answer_index": 0, "explanation": "详细双语解析", '
-                f'"source": {{"kind": "依据教材或课件自编", "reference": "Gemini AI 现场变式草稿"}}}}'
+                f'"source": {{"kind": "依据教材或课件自编", "reference": "AI 现场变式草稿"}}}}'
             )
-            res = ai_client.call_gemini(api_key=api_key, user_input=gen_prompt, model=body.get("model"))
+            res = ai_client.call_ai(
+                user_input=gen_prompt,
+                provider=eff_provider,
+                api_key=header_key if eff_provider == "openai_compat" else api_key,
+                model=body.get("model"),
+                base_url=self.headers.get("X-Ai-Base-Url") or self.headers.get("X-Gemini-Base-Url") or None,
+                allow_resume=False,
+            )
             if not res.get("ok"):
                 return self._send_json(int(res.get("status", 502)), {"error": res.get("error", "AI 生成失败")})
             draft = ai_client.parse_json_block(res["text"])
@@ -2013,9 +2044,12 @@ class TrainerHandler(BaseHTTPRequestHandler):
                 return self._send_json(500, {"error": f"文件解析失败：{exc}"})
 
         if path == "/api/ai/bootstrap-unit":
-            api_key, _ = ai_client.resolve_api_key(self.headers.get("X-Gemini-Api-Key"))
-            if not api_key:
-                return self._send_json(400, {"error": "请先配置 Gemini API Key（免费层选 Gemini 3.8 Flash）再使用 AI 一键建课"})
+            req_provider = str(self.headers.get("X-Ai-Provider") or body.get("provider") or "auto").strip()
+            eff_provider = ai_client.resolve_provider(req_provider)
+            header_key = self.headers.get("X-Ai-Api-Key") or self.headers.get("X-Gemini-Api-Key")
+            api_key, _ = ai_client.resolve_api_key(header_key)
+            if eff_provider == "gemini" and not api_key:
+                return self._send_json(400, {"error": "请先在右下角助教设置中选择「ChatGPT 订阅额度」或配置 Gemini API Key"})
             course = str(body.get("course") or "").strip()
             topic = str(body.get("topic") or "").strip()
             raw_notes = str(body.get("raw_notes") or "").strip()
@@ -2031,11 +2065,13 @@ class TrainerHandler(BaseHTTPRequestHandler):
                 f'"glossary": [{{"zh": "中文术语", "en": "English Term", "abbr": "", "plain_def": "大白话解释", "exam_trap": "易混坑"}}], '
                 f'"questions": [{{"type": "choice", "difficulty": "basic", "prompt": "题干", "options": ["A","B","C","D"], "answer_index": 0, "explanation": "解析"}}]}}'
             )
-            res = ai_client.call_gemini(
-                api_key=api_key,
+            res = ai_client.call_ai(
                 user_input=prompt,
+                provider=eff_provider,
+                api_key=header_key if eff_provider == "openai_compat" else api_key,
                 model=body.get("model"),
-                base_url=self.headers.get("X-Gemini-Base-Url") or None,
+                base_url=self.headers.get("X-Ai-Base-Url") or self.headers.get("X-Gemini-Base-Url") or None,
+                allow_resume=False,
             )
             if not res.get("ok"):
                 return self._send_json(int(res.get("status", 502)), {"error": res.get("error", "AI 建课失败")})
@@ -2050,7 +2086,7 @@ class TrainerHandler(BaseHTTPRequestHandler):
                 "bilingual_key_points": parsed.get("bilingual_key_points") or [],
                 "exam_template": parsed.get("exam_template", ""),
                 "slide_ids": body.get("slide_ids") or [],
-                "source_refs": ["Gemini AI 讲义一键建课"],
+                "source_refs": ["AI 讲义一键建课"],
             })
             gl_added = 0
             q_added = 0

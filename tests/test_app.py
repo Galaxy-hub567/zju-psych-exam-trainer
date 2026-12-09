@@ -391,7 +391,7 @@ class TrainerBackendTest(unittest.TestCase):
                 "POST",
                 "/api/ai/chat",
                 {"message": "什么是 IOR？", "context": "认知心理学"},
-                headers={"X-Gemini-Api-Key": "test-fake-key"},
+                headers={"X-Ai-Provider": "gemini", "X-Gemini-Api-Key": "test-fake-key"},
             )
             self.assertEqual(status, 200)
             self.assertEqual(chat["interaction_id"], "int_mock_1")
@@ -402,7 +402,7 @@ class TrainerBackendTest(unittest.TestCase):
                 "POST",
                 "/api/ai/grade",
                 {"question_id": sq["id"], "user_answer": "我的回答"},
-                headers={"X-Gemini-Api-Key": "test-fake-key"},
+                headers={"X-Ai-Provider": "gemini", "X-Gemini-Api-Key": "test-fake-key"},
             )
             self.assertEqual(status, 200)
             self.assertEqual(gr["matched_indices"], [0])
@@ -569,6 +569,79 @@ class TrainerBackendTest(unittest.TestCase):
             self.assertEqual(resp.headers.get("Accept-Ranges"), "bytes")
             self.assertTrue((resp.headers.get("Content-Range") or "").startswith("bytes 0-1023/"))
             self.assertEqual(len(resp.read()), 1024)
+
+    def test_14_multi_provider_ai_engine(self) -> None:
+        from unittest import mock
+        import ai_client
+
+        # 1. /api/ai/status reports multi-provider capabilities
+        sc, st = self._req("GET", "/api/ai/status")
+        self.assertEqual(sc, 200)
+        self.assertIn("chatgpt_sub", st)
+        self.assertIn("chatgpt_sub_models", st)
+        self.assertIn(st["default_provider"], ("chatgpt_sub", "gemini"))
+
+        # 2. Gemini HTTP 503 auto-retry + fallback to gemini-3.5-flash-lite
+        calls: list[str] = []
+
+        def fake_post(endpoint, data, headers, timeout, max_transport_retries=3):
+            payload = json.loads(data.decode("utf-8"))
+            calls.append(payload["model"])
+            if payload["model"] == "gemini-3.8-flash":
+                return 503, json.dumps({"error": {"message": "high demand"}})
+            return 200, json.dumps({
+                "id": "int-fallback-1",
+                "steps": [{"type": "model_output", "content": [{"type": "text", "text": "Fallback OK"}]}],
+            })
+
+        with mock.patch.object(ai_client, "_post_json_raw", side_effect=fake_post), mock.patch.object(ai_client.time, "sleep"):
+            res = ai_client.call_gemini("test-key", "hello", model="gemini-3.8-flash")
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["model"], "gemini-3.5-flash-lite")
+        self.assertEqual(calls, ["gemini-3.8-flash", "gemini-3.8-flash", "gemini-3.5-flash-lite"])
+        self.assertIn("Fallback OK", res["text"])
+
+        # 3. ChatGPT subscription provider works with zero API key & multi-turn resume
+        seen_cmds: list[list[str]] = []
+
+        def fake_sub_run(cmd, **kwargs):
+            seen_cmds.append(cmd)
+            out_idx = cmd.index("-o") + 1
+            Path(cmd[out_idx]).write_text("订阅回答成功", encoding="utf-8")
+            m = mock.MagicMock()
+            m.returncode = 0
+            m.stdout = '{"type":"thread.started","thread_id":"tid-abc-123"}\n'
+            m.stderr = ""
+            return m
+
+        fake_status = {"installed": True, "logged_in": True, "mode": "chatgpt", "detail": "Logged in using ChatGPT", "binary": "codex.cmd"}
+        with mock.patch.object(ai_client, "get_chatgpt_sub_status", return_value=fake_status), mock.patch.object(ai_client.subprocess, "run", side_effect=fake_sub_run):
+            sc1, c1 = self._req("POST", "/api/ai/chat", {"message": "什么是工作记忆？", "provider": "chatgpt_sub", "model": "chatgpt-sub-fast"})
+            self.assertEqual(sc1, 200)
+            self.assertEqual(c1["reply"], "订阅回答成功")
+            self.assertEqual(c1["interaction_id"], "codex:tid-abc-123")
+            self.assertEqual(c1["provider"], "chatgpt_sub")
+
+            sc2, c2 = self._req("POST", "/api/ai/chat", {
+                "message": "再举个例子",
+                "provider": "chatgpt_sub",
+                "model": "chatgpt-sub-fast",
+                "previous_interaction_id": c1["interaction_id"],
+            })
+            self.assertEqual(sc2, 200)
+            self.assertIn("resume", seen_cmds[1])
+            self.assertIn("tid-abc-123", seen_cmds[1])
+
+        # 4. OpenAI-compatible provider works without requiring an API key
+        def fake_oa_post(endpoint, data, headers, timeout, max_transport_retries=3):
+            self.assertTrue(endpoint.endswith("/v1/chat/completions"))
+            self.assertNotIn("Authorization", headers)
+            return 200, json.dumps({"model": "qwen2.5:7b", "choices": [{"message": {"content": "本地接口回复"}}]})
+
+        with mock.patch.object(ai_client, "_post_json_raw", side_effect=fake_oa_post):
+            oa = ai_client.call_openai_compat("测试", base_url="http://127.0.0.1:11434", model="qwen2.5:7b")
+        self.assertTrue(oa["ok"])
+        self.assertEqual(oa["text"], "本地接口回复")
 
 
 if __name__ == "__main__":

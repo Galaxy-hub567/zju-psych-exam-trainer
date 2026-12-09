@@ -58,7 +58,7 @@ export const QuestionRunner: React.FC<QuestionRunnerProps> = ({
 
   const handleAiGrade = async () => {
     if (!question || !textAns.trim()) {
-      toast('请先在作答框输入你的回答，再让 Gemini 批改', 'warn');
+      toast('请先在作答框输入你的回答，再让 AI 助教批改', 'warn');
       return;
     }
     setAiGrading(true);
@@ -68,9 +68,9 @@ export const QuestionRunner: React.FC<QuestionRunnerProps> = ({
       if (res.matched_indices.length > 0) {
         setCheckedRubric(res.matched_indices);
       }
-      toast(`Gemini 批改完成：预估命中 ${res.score}/${res.max_score} 条采分点`, 'ok');
+      toast(`AI 批改完成：预估命中 ${res.score}/${res.max_score} 条采分点`, 'ok');
     } catch (e: any) {
-      toast(e.message || 'AI 批改失败，请先在右下角 Gemini 助教设置中填 API Key', 'warn');
+      toast(e.message || 'AI 批改失败，请在右下角 AI 助教设置中检查订阅或接口配置', 'warn');
     } finally {
       setAiGrading(false);
     }
@@ -367,7 +367,7 @@ export const QuestionRunner: React.FC<QuestionRunnerProps> = ({
                     style={{ background: 'var(--dio-mint-tint)', borderColor: 'var(--dio-mint-deep)', color: 'var(--dio-mint-deep)' }}
                   >
                     <Bot className="w-3.5 h-3.5" />
-                    {aiGrading ? 'Gemini 批改中...' : '✨ 让 Gemini 按采分点批改'}
+                    {aiGrading ? 'AI 批改中...' : '✨ 让 AI 助教按采分点批改'}
                   </button>
                 </div>
               )}
@@ -375,7 +375,7 @@ export const QuestionRunner: React.FC<QuestionRunnerProps> = ({
               {aiGrade && (
                 <div className="p-3 rounded-xl border text-xs space-y-1.5 animate-rise" style={{ background: 'var(--dio-mint-tint)', borderColor: 'var(--dio-mint-deep)' }}>
                   <div className="font-bold" style={{ color: 'var(--dio-mint-deep)' }}>
-                    Gemini 智能批改（预估 {aiGrade.score} / {aiGrade.max_score} · 已自动勾选命中项）
+                    AI 智能批改（预估 {aiGrade.score} / {aiGrade.max_score} · 已自动勾选命中项）
                   </div>
                   <div className="text-[var(--text)]">{aiGrade.feedback}</div>
                   {aiGrade.missing_keywords.length > 0 && (
