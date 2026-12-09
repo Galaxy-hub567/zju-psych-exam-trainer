@@ -5,6 +5,8 @@ import {
   BookOpen,
   Calendar,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Download,
   FileText,
@@ -18,6 +20,7 @@ import {
   Sparkles,
   StickyNote,
   Trash2,
+  Upload,
   User,
   X,
 } from 'lucide-react';
@@ -29,6 +32,7 @@ import type {
   CourseName,
   GlossaryTerm,
   LastStudyPosition,
+  LectureDeckMeta,
   LectureTranscriptDetail,
   LectureTranscriptMeta,
   SlideItem,
@@ -98,6 +102,66 @@ function splitIntoSections(md: string): { introLines: string[]; sections: Parsed
     sections.push(cur);
   }
   return { introLines, sections };
+}
+
+function extractPptPages(text: string, maxPage: number): number[] {
+  if (!text || maxPage <= 0) return [];
+  const found = new Set<number>();
+  const addRange = (aStr?: string, bStr?: string) => {
+    const a = Number(aStr);
+    if (!Number.isFinite(a) || a < 1 || a > maxPage) return;
+    if (!bStr) {
+      found.add(a);
+      return;
+    }
+    const b = Math.min(maxPage, Number(bStr));
+    if (!Number.isFinite(b) || b < a) {
+      found.add(a);
+      return;
+    }
+    const cap = Math.min(b, a + 35);
+    for (let p = a; p <= cap; p++) found.add(p);
+  };
+
+  const re1 = /(?:PPT|课件|幻灯片)\s*[（(]?\s*(?:第\s*)?(\d{1,3})\s*(?:[-–—~至到]\s*(?:第\s*)?(\d{1,3}))?\s*页/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re1.exec(text)) !== null) addRange(m[1], m[2]);
+
+  const re2 = /(?:PPT|课件)\s*P\s*(\d{1,3})(?:\s*[-–—~]\s*P?(\d{1,3}))?/gi;
+  while ((m = re2.exec(text)) !== null) addRange(m[1], m[2]);
+
+  return Array.from(found).sort((x, y) => x - y);
+}
+
+function formatPageSummary(pages: number[]): string {
+  if (!pages.length) return '';
+  const ranges: string[] = [];
+  let start = pages[0];
+  let prev = pages[0];
+  const pad = (n: number) => String(n).padStart(2, '0');
+  for (let i = 1; i < pages.length; i++) {
+    if (pages[i] === prev + 1) {
+      prev = pages[i];
+    } else {
+      ranges.push(start === prev ? `P${pad(start)}` : `P${pad(start)}–${pad(prev)}`);
+      start = prev = pages[i];
+    }
+  }
+  ranges.push(start === prev ? `P${pad(start)}` : `P${pad(start)}–${pad(prev)}`);
+  return ranges.slice(0, 3).join(', ') + (ranges.length > 3 ? ` 等 ${pages.length} 页` : '');
+}
+
+function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const s = String(reader.result || '');
+      const idx = s.indexOf(',');
+      resolve(idx >= 0 ? s.slice(idx + 1) : s);
+    };
+    reader.onerror = () => reject(new Error('读取 PDF 文件失败'));
+    reader.readAsDataURL(file);
+  });
 }
 
 function renderTextWithTimestampsAndHighlight(
@@ -349,8 +413,21 @@ export const TranscriptsView: React.FC<TranscriptsViewProps> = ({
   const [serifFont, setSerifFont] = useState(false);
   const [fontScale, setFontScale] = useState<'sm' | 'md' | 'lg'>('md');
   const [inLectureQuery, setInLectureQuery] = useState(initialTarget?.highlight || '');
-  const [rightTab, setRightTab] = useState<'toc' | 'slides' | 'notes'>('toc');
+  const [rightTab, setRightTab] = useState<'toc' | 'slides' | 'notes'>('slides');
   const [slidePreview, setSlidePreview] = useState<SlideItem | null>(null);
+
+  // Full per-lecture PDF deck + section-to-slide sync
+  const [deck, setDeck] = useState<LectureDeckMeta | null>(null);
+  const [loadingDeck, setLoadingDeck] = useState(false);
+  const [deckRev, setDeckRev] = useState(0);
+  const [uploadingDeck, setUploadingDeck] = useState(false);
+  const [slideMode, setSlideMode] = useState<'section' | 'all' | 'curated'>('section');
+  const [activeSectionId, setActiveSectionId] = useState<string>('');
+  const [deckBatch, setDeckBatch] = useState(0);
+  const [jumpPageInput, setJumpPageInput] = useState('');
+  const [deckPreviewPage, setDeckPreviewPage] = useState<number | null>(null);
+  const [askingSlidePage, setAskingSlidePage] = useState<number | null>(null);
+  const deckCacheRef = useRef<Map<string, LectureDeckMeta>>(new Map());
 
   // Saved highlights & notes for active lecture
   const [notes, setNotes] = useState<TranscriptNote[]>([]);
@@ -450,7 +527,52 @@ export const TranscriptsView: React.FC<TranscriptsViewProps> = ({
   useEffect(() => {
     loadNotes(selectedId);
     setSelectionQuote(null);
+    setDeckPreviewPage(null);
+    setDeckBatch(0);
+    setJumpPageInput('');
+    setSlideMode('section');
   }, [selectedId]);
+
+  // Fetch bound full-lecture PDF deck metadata (desktop 1:1 on-demand render / custom uploaded PDF)
+  useEffect(() => {
+    if (!selectedId) {
+      setDeck(null);
+      return;
+    }
+    const cached = deckCacheRef.current.get(selectedId);
+    if (cached) {
+      setDeck(cached);
+      setLoadingDeck(false);
+      return;
+    }
+    const ctrl = new AbortController();
+    setLoadingDeck(true);
+    api
+      .getTranscriptDeck(selectedId, ctrl.signal)
+      .then((d) => {
+        deckCacheRef.current.set(selectedId, d);
+        setDeck(d);
+      })
+      .catch(() => {
+        if (!ctrl.signal.aborted) setDeck(null);
+      })
+      .finally(() => {
+        if (!ctrl.signal.aborted) setLoadingDeck(false);
+      });
+    return () => ctrl.abort();
+  }, [selectedId]);
+
+  // Keyboard navigation inside fullscreen HD deck lightbox
+  useEffect(() => {
+    if (deckPreviewPage === null || !deck?.available) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setDeckPreviewPage(null);
+      else if (e.key === 'ArrowLeft') setDeckPreviewPage((p) => (p && p > 1 ? p - 1 : p));
+      else if (e.key === 'ArrowRight') setDeckPreviewPage((p) => (p && p < deck.page_count ? p + 1 : p));
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [deckPreviewPage, deck]);
 
   // Execute exact scroll-to-section or scroll-to-highlight once detail renders
   useEffect(() => {
@@ -510,12 +632,133 @@ export const TranscriptsView: React.FC<TranscriptsViewProps> = ({
     return splitIntoSections(detail.content_md);
   }, [detail?.content_md]);
 
-  // Slides mapped to the active lecture's topics for side-by-side "对照课件"
+  // Map every section -> exact PPT page numbers (heading + body citations, with graceful fallback)
+  const sectionSlideMap = useMemo(() => {
+    const map: Record<string, { pages: number[]; exact: boolean }> = {};
+    const maxPage = deck?.available ? deck.page_count : 0;
+    if (!maxPage || parsed.sections.length === 0) return map;
+
+    const introPages = extractPptPages(parsed.introLines.join('\n'), maxPage);
+    let lastKnownPage = introPages.length > 0 ? introPages[0] : 1;
+
+    parsed.sections.forEach((sec, idx) => {
+      const headPages = extractPptPages(sec.heading, maxPage);
+      const bodyPages = extractPptPages(sec.rawText, maxPage);
+      const merged = Array.from(new Set([...headPages, ...bodyPages])).sort((a, b) => a - b);
+      if (merged.length > 0) {
+        map[sec.id] = { pages: merged, exact: true };
+        lastKnownPage = merged[merged.length - 1];
+      } else {
+        const estStart = Math.max(1, Math.min(maxPage, Math.round((idx / Math.max(1, parsed.sections.length)) * maxPage) + 1));
+        const anchor = idx === 0 && introPages.length > 0 ? introPages[0] : Math.max(lastKnownPage, estStart);
+        const estPages: number[] = [];
+        for (let p = anchor; p <= Math.min(maxPage, anchor + 3); p++) estPages.push(p);
+        map[sec.id] = { pages: estPages, exact: false };
+      }
+    });
+    return map;
+  }, [parsed, deck]);
+
+  // Track active reading section via IntersectionObserver for automatic slide sync
+  useEffect(() => {
+    if (!parsed.sections.length) {
+      setActiveSectionId('');
+      return;
+    }
+    setActiveSectionId((prev) => (parsed.sections.some((s) => s.id === prev) ? prev : parsed.sections[0].id));
+    const rootEl = readerContainerRef.current;
+    if (!rootEl || typeof IntersectionObserver === 'undefined') return;
+    const secEls = Array.from(rootEl.querySelectorAll('section[data-sec-id]'));
+    if (!secEls.length) return;
+    const obs = new IntersectionObserver(
+      (entries) => {
+        const visible = entries
+          .filter((en) => en.isIntersecting)
+          .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+        if (visible.length > 0) {
+          const sid = visible[0].target.getAttribute('data-sec-id');
+          if (sid) setActiveSectionId(sid);
+        }
+      },
+      { rootMargin: '-80px 0px -65% 0px', threshold: 0.01 }
+    );
+    secEls.forEach((el) => obs.observe(el));
+    return () => obs.disconnect();
+  }, [parsed.sections, detail?.id]);
+
+  // Curated cross-lecture topic slides (fallback on cloud or "章节精选" tab)
   const matchedSlides = useMemo(() => {
     if (!detail) return [];
     const topicSet = new Set(detail.topics?.length ? detail.topics : detail.topic ? [detail.topic] : []);
     return slides.filter((s) => s.course === detail.course && (topicSet.size === 0 || topicSet.has(s.topic)));
   }, [detail, slides]);
+
+  const activeSectionObj = useMemo(
+    () => parsed.sections.find((s) => s.id === activeSectionId) || parsed.sections[0] || null,
+    [parsed.sections, activeSectionId]
+  );
+
+  const activeSectionSlideInfo = activeSectionObj ? sectionSlideMap[activeSectionObj.id] : undefined;
+
+  const DECK_BATCH_SIZE = 12;
+  const visibleDeckPages = useMemo(() => {
+    if (!deck?.available) return [];
+    if (slideMode === 'section') {
+      const pNums = activeSectionSlideInfo?.pages?.length
+        ? activeSectionSlideInfo.pages
+        : Array.from({ length: Math.min(6, deck.page_count) }, (_, i) => i + 1);
+      return pNums.map((p) => deck.pages[p - 1] || { page: p, title: `第 ${String(p).padStart(2, '0')} 页` });
+    }
+    const start = deckBatch * DECK_BATCH_SIZE;
+    return deck.pages.slice(start, start + DECK_BATCH_SIZE);
+  }, [deck, slideMode, activeSectionSlideInfo, deckBatch]);
+
+  const handleUploadDeckPdf = async (file: File | null) => {
+    if (!file || !detail) return;
+    if (!file.name.toLowerCase().endsWith('.pdf')) {
+      toast('请上传 PDF 格式的本讲课件', 'warn');
+      return;
+    }
+    setUploadingDeck(true);
+    try {
+      const content_b64 = await fileToBase64(file);
+      const res = await api.uploadTranscriptDeck({
+        transcript_id: detail.id,
+        course: detail.course,
+        filename: file.name,
+        content_b64,
+      });
+      deckCacheRef.current.set(detail.id, res);
+      setDeck(res);
+      setDeckRev((v) => v + 1);
+      setSlideMode('section');
+      setRightTab('slides');
+      toast(`已绑定本讲全量课件《${file.name}》（共 ${res.page_count} 页）`, 'ok');
+    } catch (err: any) {
+      toast(err.message || '绑定 PDF 课件失败', 'warn');
+    } finally {
+      setUploadingDeck(false);
+    }
+  };
+
+  const handleAskSlideWithAi = async (pageNo: number) => {
+    if (!detail || !deck?.available) return;
+    setAskingSlidePage(pageNo);
+    try {
+      const res = await api.getTranscriptSlideText(detail.id, pageNo);
+      const slideLabel = `P${String(pageNo).padStart(2, '0')}${res.title ? ` · ${res.title}` : ''}`;
+      onAskGpt({
+        displayLabel: `讲透本页 PPT：${slideLabel}`,
+        preferWide: true,
+        extraContext: `【来源：${detail.course} · ${detail.title}（${detail.teacher}）· 本讲 PPT 第 ${pageNo}/${deck.page_count} 页】\n页面标题：${res.title}\n页面文字：\n${res.text || '(此页以图示为主，请结合本讲当前小节内容解析)'}\n\n当前阅读小节（${activeSectionObj?.heading || detail.title}）原文节选：\n${(activeSectionObj?.rawText || detail.content_md).slice(0, 2400)}`,
+        prompt: `请把《${detail.course}》${detail.title} 第 ${pageNo} 页 PPT（${res.title || `P${pageNo}`}）讲透：\n1. 这页 PPT 的核心结论与机制是什么（用大白话 + 例子）？\n2. 列出本页必须记住的中英专业术语；\n3. 如果考试出题，最可能怎么考（选择题干扰项 / 简答采分点）？`,
+      });
+    } catch (err: any) {
+      toast(err.message || '读取该页文字失败', 'warn');
+    } finally {
+      setAskingSlidePage(null);
+    }
+  };
 
   const inLectureMatchCount = useMemo(() => {
     const q = inLectureQuery.trim().toLowerCase();
@@ -636,6 +879,9 @@ export const TranscriptsView: React.FC<TranscriptsViewProps> = ({
   };
 
   const jumpToHeading = (id: string, headingText?: string) => {
+    if (parsed.sections.some((s) => s.id === id)) {
+      setActiveSectionId(id);
+    }
     const el = document.getElementById(id);
     if (el) {
       el.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -975,7 +1221,9 @@ export const TranscriptsView: React.FC<TranscriptsViewProps> = ({
                       }
                     >
                       <ImageIcon className="w-3 h-3" />
-                      <span>对照课件 ({matchedSlides.length})</span>
+                      <span>
+                        对照课件 ({deck?.available ? `${deck.page_count} 页` : matchedSlides.length})
+                      </span>
                     </button>
                     <button
                       type="button"
@@ -1145,7 +1393,10 @@ export const TranscriptsView: React.FC<TranscriptsViewProps> = ({
                 )}
 
                 <div className="space-y-9">
-                  {parsed.sections.map((sec) => (
+                  {parsed.sections.map((sec) => {
+                    const secSlideInfo = sectionSlideMap[sec.id];
+                    const isSecActive = sec.id === activeSectionObj?.id;
+                    return (
                     <section
                       key={sec.id}
                       id={sec.id}
@@ -1155,10 +1406,33 @@ export const TranscriptsView: React.FC<TranscriptsViewProps> = ({
                     >
                       <div className="pb-2 border-b border-[var(--divider)] flex flex-wrap items-center justify-between gap-2">
                         <h2 className="text-[18px] font-bold text-[var(--text)] flex items-center gap-2">
-                          <span className="w-1 h-4 rounded-full shrink-0" style={{ background: 'var(--zone-deep)' }} />
+                          <span
+                            className="w-1 h-4 rounded-full shrink-0"
+                            style={{ background: isSecActive ? 'var(--action)' : 'var(--zone-deep)' }}
+                          />
                           <span>{sec.heading}</span>
                         </h2>
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {deck?.available && secSlideInfo?.pages?.length ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActiveSectionId(sec.id);
+                                setSlideMode('section');
+                                setRightTab('slides');
+                              }}
+                              className="source-chip font-mono tabular-nums"
+                              style={
+                                isSecActive && rightTab === 'slides' && slideMode === 'section'
+                                  ? { background: 'var(--action-subtle)', borderColor: 'var(--action)', color: 'var(--action)' }
+                                  : undefined
+                              }
+                              title={secSlideInfo.exact ? '精准定位右侧本节对应 PPT 页' : '按进度定位右侧参考 PPT 页'}
+                            >
+                              <ImageIcon className="w-3 h-3" />
+                              <span>{formatPageSummary(secSlideInfo.pages)}</span>
+                            </button>
+                          ) : null}
                           <button
                             type="button"
                             onClick={() =>
@@ -1197,7 +1471,8 @@ export const TranscriptsView: React.FC<TranscriptsViewProps> = ({
                         glossary={glossary}
                       />
                     </section>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             </>
@@ -1209,7 +1484,11 @@ export const TranscriptsView: React.FC<TranscriptsViewProps> = ({
           <div className="grid grid-cols-3 gap-1 p-0.5 rounded-[8px] bg-[var(--bg-soft)] border border-[var(--divider)] text-[11.5px]">
             {[
               { key: 'toc' as const, label: '大纲', icon: <ListTree className="w-3 h-3" /> },
-              { key: 'slides' as const, label: `课件 ${matchedSlides.length}`, icon: <ImageIcon className="w-3 h-3" /> },
+              {
+                key: 'slides' as const,
+                label: `课件 ${deck?.available ? deck.page_count : matchedSlides.length}`,
+                icon: <ImageIcon className="w-3 h-3" />,
+              },
               { key: 'notes' as const, label: `笔记 ${notes.length}`, icon: <StickyNote className="w-3 h-3" /> },
             ].map((tb) => {
               const active = rightTab === tb.key;
@@ -1254,30 +1533,271 @@ export const TranscriptsView: React.FC<TranscriptsViewProps> = ({
           )}
 
           {rightTab === 'slides' && (
-            <div className="space-y-2.5 max-h-[68vh] overflow-y-auto pr-0.5">
-              {matchedSlides.length === 0 ? (
-                <div className="py-6 text-center text-xs text-[var(--text-muted)]">
-                  本讲暂无已关联的高清课件图
-                </div>
-              ) : (
-                matchedSlides.map((sl) => (
-                  <button
-                    key={sl.id}
-                    type="button"
-                    onClick={() => setSlidePreview(sl)}
-                    className="w-full text-left rounded-[8px] border border-[var(--divider)] bg-[var(--bg-soft)] overflow-hidden hover:border-[var(--action)] cursor-pointer"
-                  >
-                    <div className="aspect-video bg-[var(--bg-alt)] overflow-hidden">
-                      <img src={sl.url} alt={sl.caption} className="w-full h-full object-cover" loading="lazy" />
-                    </div>
-                    <div className="p-2.5 space-y-0.5">
-                      <div className="text-xs font-semibold text-[var(--text)] line-clamp-1">{sl.caption}</div>
-                      <div className="text-[11px] text-[var(--text-muted)] font-mono">
-                        {sl.source_lecture} · P{sl.source_page}
+            <div className="space-y-2.5">
+              {loadingDeck ? (
+                <div className="py-6 text-center text-xs text-[var(--text-muted)]">正在载入本讲课件索引…</div>
+              ) : deck?.available && detail ? (
+                <>
+                  {/* Mode Switcher: Section-Synced (Default) / Full Lecture Deck / Curated */}
+                  <div className="flex items-center gap-1 p-0.5 rounded-[7px] bg-[var(--bg-soft)] border border-[var(--divider)] text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => setSlideMode('section')}
+                      className="flex-1 py-1 rounded-[5px] font-semibold cursor-pointer"
+                      style={
+                        slideMode === 'section'
+                          ? { background: 'var(--action)', color: 'var(--on-action)' }
+                          : { color: 'var(--text-secondary)' }
+                      }
+                    >
+                      本节对应 ({activeSectionSlideInfo?.pages?.length || 0})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSlideMode('all')}
+                      className="flex-1 py-1 rounded-[5px] font-semibold cursor-pointer"
+                      style={
+                        slideMode === 'all'
+                          ? { background: 'var(--action)', color: 'var(--on-action)' }
+                          : { color: 'var(--text-secondary)' }
+                      }
+                    >
+                      全量 ({deck.page_count})
+                    </button>
+                    {matchedSlides.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setSlideMode('curated')}
+                        className="px-2 py-1 rounded-[5px] font-semibold cursor-pointer shrink-0"
+                        style={
+                          slideMode === 'curated'
+                            ? { background: 'var(--action)', color: 'var(--on-action)' }
+                            : { color: 'var(--text-secondary)' }
+                        }
+                      >
+                        精选
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Active Section Sync Indicator */}
+                  {slideMode === 'section' && activeSectionObj && (
+                    <div className="px-2.5 py-2 rounded-[8px] border border-[var(--divider)] bg-[var(--bg-soft)] text-[11px] space-y-0.5">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="font-semibold text-[var(--text)] truncate">
+                          {activeSectionObj.heading}
+                        </span>
+                        <span
+                          className="font-mono tabular-nums shrink-0 px-1.5 py-0.5 rounded-[4px] text-[10.5px]"
+                          style={{
+                            background: activeSectionSlideInfo?.exact ? 'var(--action-subtle)' : 'var(--bg-alt)',
+                            color: activeSectionSlideInfo?.exact ? 'var(--action)' : 'var(--text-muted)',
+                          }}
+                        >
+                          {activeSectionSlideInfo?.exact
+                            ? formatPageSummary(activeSectionSlideInfo.pages)
+                            : '参考邻近页'}
+                        </span>
+                      </div>
+                      <div className="text-[10.5px] text-[var(--text-muted)]">
+                        滚动正文自动同步本讲 PPT · 点击图片高清放大
                       </div>
                     </div>
-                  </button>
-                ))
+                  )}
+
+                  {/* Full Deck Batch Pagination + Jump-to-Page */}
+                  {slideMode === 'all' && (
+                    <div className="space-y-1.5">
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          const target = Number(jumpPageInput.trim());
+                          if (Number.isFinite(target) && target >= 1 && target <= deck.page_count) {
+                            setDeckBatch(Math.floor((target - 1) / DECK_BATCH_SIZE));
+                            setDeckPreviewPage(target);
+                          } else {
+                            toast(`请输入 1–${deck.page_count} 之间的页码`, 'info');
+                          }
+                        }}
+                        className="flex items-center gap-1.5 text-[11px]"
+                      >
+                        <input
+                          type="number"
+                          min={1}
+                          max={deck.page_count}
+                          value={jumpPageInput}
+                          onChange={(e) => setJumpPageInput(e.target.value)}
+                          placeholder={`跳至第 1–${deck.page_count} 页`}
+                          className="flex-1 h-7 px-2 rounded-[6px] border border-[var(--line-mid)] bg-[var(--bg-soft)] text-[var(--text)] font-mono"
+                        />
+                        <button
+                          type="submit"
+                          className="h-7 px-2.5 rounded-[6px] font-semibold cursor-pointer"
+                          style={{ background: 'var(--action)', color: 'var(--on-action)' }}
+                        >
+                          直达
+                        </button>
+                      </form>
+                      <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)] font-mono tabular-nums">
+                        <button
+                          type="button"
+                          disabled={deckBatch === 0}
+                          onClick={() => setDeckBatch((b) => Math.max(0, b - 1))}
+                          className="px-2 py-1 rounded-[5px] border border-[var(--divider)] bg-[var(--surface)] disabled:opacity-40 cursor-pointer inline-flex items-center gap-0.5"
+                        >
+                          <ChevronLeft className="w-3 h-3" /> 上组
+                        </button>
+                        <span>
+                          P{String(deckBatch * DECK_BATCH_SIZE + 1).padStart(2, '0')}–
+                          {String(Math.min(deck.page_count, (deckBatch + 1) * DECK_BATCH_SIZE)).padStart(2, '0')} / {deck.page_count}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={(deckBatch + 1) * DECK_BATCH_SIZE >= deck.page_count}
+                          onClick={() => setDeckBatch((b) => b + 1)}
+                          className="px-2 py-1 rounded-[5px] border border-[var(--divider)] bg-[var(--surface)] disabled:opacity-40 cursor-pointer inline-flex items-center gap-0.5"
+                        >
+                          下组 <ChevronRight className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Slide Cards */}
+                  <div className="space-y-2.5 max-h-[56vh] overflow-y-auto pr-0.5">
+                    {slideMode === 'curated' ? (
+                      matchedSlides.map((sl) => (
+                        <button
+                          key={sl.id}
+                          type="button"
+                          onClick={() => setSlidePreview(sl)}
+                          className="w-full text-left rounded-[8px] border border-[var(--divider)] bg-[var(--bg-soft)] overflow-hidden hover:border-[var(--action)] cursor-pointer"
+                        >
+                          <div className="aspect-video bg-[var(--bg-alt)] overflow-hidden">
+                            <img src={sl.url} alt={sl.caption} className="w-full h-full object-cover" loading="lazy" />
+                          </div>
+                          <div className="p-2 space-y-0.5">
+                            <div className="text-xs font-semibold text-[var(--text)] line-clamp-1">{sl.caption}</div>
+                            <div className="text-[10.5px] text-[var(--text-muted)] font-mono">
+                              章节精选 · {sl.source_lecture} P{sl.source_page}
+                            </div>
+                          </div>
+                        </button>
+                      ))
+                    ) : (
+                      visibleDeckPages.map((pg) => (
+                        <div
+                          key={`${detail.id}-p${pg.page}`}
+                          className="rounded-[8px] border border-[var(--divider)] bg-[var(--bg-soft)] overflow-hidden hover:border-[var(--action)] transition-colors"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setDeckPreviewPage(pg.page)}
+                            className="w-full block aspect-video bg-[var(--bg-alt)] overflow-hidden cursor-pointer relative group"
+                            title="点击高清放大，支持键盘 ←/→ 翻页"
+                          >
+                            <img
+                              src={api.getTranscriptSlideUrl(detail.id, pg.page, 'thumb', deckRev)}
+                              alt={`P${pg.page} ${pg.title}`}
+                              className="w-full h-full object-contain bg-white"
+                              loading="lazy"
+                            />
+                            <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-[4px] bg-black/70 text-white font-mono text-[10.5px] tabular-nums">
+                              P{String(pg.page).padStart(2, '0')}
+                            </span>
+                          </button>
+                          <div className="px-2.5 py-2 flex items-center justify-between gap-2">
+                            <div className="min-w-0 flex-1">
+                              <div className="text-[11.5px] font-semibold text-[var(--text)] truncate" title={pg.title}>
+                                {pg.title}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={askingSlidePage === pg.page}
+                              onClick={() => handleAskSlideWithAi(pg.page)}
+                              className="shrink-0 px-2 py-0.5 rounded-[5px] text-[10.5px] font-semibold cursor-pointer inline-flex items-center gap-1"
+                              style={{ background: 'var(--action-subtle)', color: 'var(--action)' }}
+                              title="提取本页 PPT 文字并交由 AI 讲透"
+                            >
+                              <Sparkles className="w-2.5 h-2.5" />
+                              {askingSlidePage === pg.page ? '读取…' : 'AI 讲'}
+                            </button>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+
+                  {/* Bind / Replace PDF for current lecture (supports future semesters) */}
+                  <div className="pt-1 border-t border-[var(--divider)] flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
+                    <span className="truncate" title={deck.filename}>
+                      {deck.filename}
+                    </span>
+                    <label className="shrink-0 font-semibold cursor-pointer hover:underline inline-flex items-center gap-1" style={{ color: 'var(--action)' }}>
+                      <Upload className="w-3 h-3" />
+                      {uploadingDeck ? '绑定中…' : '更换 PDF'}
+                      <input
+                        type="file"
+                        accept=".pdf"
+                        disabled={uploadingDeck}
+                        onChange={(e) => {
+                          handleUploadDeckPdf(e.target.files?.[0] || null);
+                          e.target.value = '';
+                        }}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+                </>
+              ) : (
+                <div className="space-y-2.5 max-h-[68vh] overflow-y-auto pr-0.5">
+                  {detail && (
+                    <label className="block p-3 rounded-[8px] border border-dashed border-[var(--line-mid)] bg-[var(--bg-soft)] text-center text-xs cursor-pointer hover:border-[var(--action)] space-y-1">
+                      <div className="font-semibold inline-flex items-center gap-1.5" style={{ color: 'var(--action)' }}>
+                        <Upload className="w-3.5 h-3.5" />
+                        {uploadingDeck ? '正在解析并绑定 PDF…' : '绑定本讲全量 PDF 课件'}
+                      </div>
+                      <div className="text-[11px] text-[var(--text-muted)]">
+                        绑定后自动按「PPT 第 XX 页」联动，看哪页渲染哪页
+                      </div>
+                      <input
+                        type="file"
+                        accept=".pdf"
+                        disabled={uploadingDeck}
+                        onChange={(e) => {
+                          handleUploadDeckPdf(e.target.files?.[0] || null);
+                          e.target.value = '';
+                        }}
+                        className="hidden"
+                      />
+                    </label>
+                  )}
+                  {matchedSlides.length === 0 ? (
+                    <div className="py-4 text-center text-xs text-[var(--text-muted)]">
+                      本讲暂无已关联的高清课件图
+                    </div>
+                  ) : (
+                    matchedSlides.map((sl) => (
+                      <button
+                        key={sl.id}
+                        type="button"
+                        onClick={() => setSlidePreview(sl)}
+                        className="w-full text-left rounded-[8px] border border-[var(--divider)] bg-[var(--bg-soft)] overflow-hidden hover:border-[var(--action)] cursor-pointer"
+                      >
+                        <div className="aspect-video bg-[var(--bg-alt)] overflow-hidden">
+                          <img src={sl.url} alt={sl.caption} className="w-full h-full object-cover" loading="lazy" />
+                        </div>
+                        <div className="p-2.5 space-y-0.5">
+                          <div className="text-xs font-semibold text-[var(--text)] line-clamp-1">{sl.caption}</div>
+                          <div className="text-[11px] text-[var(--text-muted)] font-mono">
+                            章节精选 · {sl.source_lecture} · P{sl.source_page}
+                          </div>
+                        </div>
+                      </button>
+                    ))
+                  )}
+                </div>
               )}
             </div>
           )}
@@ -1438,7 +1958,79 @@ export const TranscriptsView: React.FC<TranscriptsViewProps> = ({
         </div>
       )}
 
-      {/* Slide Lightbox Modal */}
+      {/* Full-Lecture HD Slide Lightbox Modal (←/→ Keyboard Nav + Ask AI) */}
+      {deckPreviewPage !== null && deck?.available && detail && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4"
+          onClick={() => setDeckPreviewPage(null)}
+          role="dialog"
+          aria-modal="true"
+        >
+          <div
+            className="max-w-5xl w-full rounded-[12px] border border-[var(--divider)] bg-[var(--elevated)] overflow-hidden shadow-[var(--shadow-3)]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 border-b border-[var(--divider)] flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="min-w-0 flex-1">
+                <div className="font-bold text-[var(--text)] truncate">
+                  P{String(deckPreviewPage).padStart(2, '0')} / {deck.page_count} ·{' '}
+                  {deck.pages[deckPreviewPage - 1]?.title || `第 ${deckPreviewPage} 页`}
+                </div>
+                <div className="text-[11px] text-[var(--text-muted)] truncate">
+                  {detail.title} · {deck.filename}（支持键盘 ← / → 翻页）
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  disabled={deckPreviewPage <= 1}
+                  onClick={() => setDeckPreviewPage((p) => (p && p > 1 ? p - 1 : p))}
+                  className="h-8 px-2.5 rounded-[6px] border border-[var(--divider)] bg-[var(--bg-soft)] disabled:opacity-40 cursor-pointer inline-flex items-center gap-1"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" /> 上一页
+                </button>
+                <button
+                  type="button"
+                  disabled={deckPreviewPage >= deck.page_count}
+                  onClick={() => setDeckPreviewPage((p) => (p && p < deck.page_count ? p + 1 : p))}
+                  className="h-8 px-2.5 rounded-[6px] border border-[var(--divider)] bg-[var(--bg-soft)] disabled:opacity-40 cursor-pointer inline-flex items-center gap-1"
+                >
+                  下一页 <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={askingSlidePage === deckPreviewPage}
+                  onClick={() => {
+                    const p = deckPreviewPage;
+                    setDeckPreviewPage(null);
+                    handleAskSlideWithAi(p);
+                  }}
+                  className="h-8 px-3 rounded-[6px] font-semibold cursor-pointer inline-flex items-center gap-1"
+                  style={{ background: 'var(--action)', color: 'var(--on-action)' }}
+                >
+                  <Sparkles className="w-3.5 h-3.5" /> 问 AI 讲透这页
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDeckPreviewPage(null)}
+                  className="p-1.5 rounded-[6px] hover:bg-[var(--bg-alt)] text-[var(--text-muted)] cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+            <div className="bg-[#0e1318] flex items-center justify-center min-h-[420px] max-h-[78vh] p-2">
+              <img
+                src={api.getTranscriptSlideUrl(detail.id, deckPreviewPage, 'hd', deckRev)}
+                alt={`P${deckPreviewPage}`}
+                className="max-h-[76vh] w-auto object-contain rounded-[4px]"
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Curated Slide Lightbox Modal */}
       {slidePreview && (
         <div
           className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4"

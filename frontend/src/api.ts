@@ -8,6 +8,7 @@ import type {
   ExamPaper,
   GeneratedVideoInfo,
   GlossaryTerm,
+  LectureDeckMeta,
   LectureTranscriptDetail,
   LectureTranscriptMeta,
   MicroLesson,
@@ -215,6 +216,24 @@ export const api = {
   },
   getTranscript: (id: string, signal?: AbortSignal) =>
     req<LectureTranscriptDetail>(`/api/transcript?id=${encodeURIComponent(id)}`, { signal }),
+  getTranscriptDeck: (id: string, signal?: AbortSignal) =>
+    req<LectureDeckMeta>(`/api/transcript/deck?id=${encodeURIComponent(id)}`, { signal }),
+  getTranscriptSlideUrl: (id: string, page: number, quality: 'thumb' | 'hd' = 'thumb', rev = 0) =>
+    `/api/transcript/slide?id=${encodeURIComponent(id)}&page=${page}&w=${quality}${rev ? `&v=${rev}` : ''}`,
+  getTranscriptSlideText: (id: string, page: number) =>
+    req<{ transcript_id: string; page: number; page_count: number; title: string; text: string }>(
+      `/api/transcript/slide-text?id=${encodeURIComponent(id)}&page=${page}`
+    ),
+  uploadTranscriptDeck: (payload: {
+    transcript_id: string;
+    course?: string;
+    filename: string;
+    content_b64: string;
+  }) =>
+    req<LectureDeckMeta & { ok: boolean }>('/api/transcript/deck/upload', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   searchTranscripts: (query: string, course?: string, signal?: AbortSignal) => {
     const q = new URLSearchParams({ q: query });
     if (course) q.set('course', course);

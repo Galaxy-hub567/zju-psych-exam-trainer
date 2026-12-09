@@ -19,6 +19,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import ai_client
+import deck_engine
 import file_ingest
 try:
     import video_engine
@@ -53,7 +54,7 @@ USER_DATA_DIR = _resolve_user_data_dir(BASE_DIR)
 USER_UPLOADS_DIR = USER_DATA_DIR / "uploads"
 DEFAULT_DB = USER_DATA_DIR / "trainer.db"
 MAX_BODY_BYTES = 5 * 1024 * 1024  # 5 MB standard JSON
-MAX_INGEST_BYTES = 35 * 1024 * 1024  # 35 MB for PDF/PPTX/DOCX ingestion
+MAX_INGEST_BYTES = 60 * 1024 * 1024  # 60 MB for PDF/PPTX/DOCX ingestion & lecture decks
 APP_VERSION = "2.0.0"
 
 SECRET_FIELDS = {"answer_index", "reference_answer", "rubric", "explanation", "accepted_synonyms", "calc_steps"}
@@ -331,6 +332,17 @@ class TrainerDB:
                     created_at TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_notes_transcript ON transcript_notes(transcript_id);
+
+                CREATE TABLE IF NOT EXISTS lecture_decks (
+                    transcript_id TEXT PRIMARY KEY,
+                    course TEXT NOT NULL,
+                    filename TEXT NOT NULL,
+                    file_path TEXT NOT NULL,
+                    page_count INTEGER NOT NULL DEFAULT 0,
+                    page_titles_json TEXT NOT NULL DEFAULT '[]',
+                    source_kind TEXT NOT NULL DEFAULT 'builtin',
+                    created_at TEXT NOT NULL
+                );
                 """
             )
             # Safe migration for pre-existing DBs without blocks_json / images_json
@@ -1602,6 +1614,82 @@ class TrainerHandler(BaseHTTPRequestHandler):
                 "content_md": r["content_md"],
             })
 
+        if path == "/api/transcript/deck":
+            tid = (qs.get("id") or [""])[0].strip()
+            if not tid:
+                return self._send_json(400, {"error": "缺少讲义 ID"})
+            meta = deck_engine.resolve_deck(tid, db, USER_DATA_DIR, DATA_DIR)
+            if not meta:
+                return self._send_json(200, {
+                    "available": False,
+                    "transcript_id": tid,
+                    "filename": "",
+                    "page_count": 0,
+                    "pages": [],
+                    "source_kind": "",
+                })
+            return self._send_json(200, {
+                "available": True,
+                "transcript_id": meta["transcript_id"],
+                "filename": meta["filename"],
+                "page_count": meta["page_count"],
+                "pages": meta["pages"],
+                "source_kind": meta["source_kind"],
+            })
+
+        if path == "/api/transcript/slide":
+            tid = (qs.get("id") or [""])[0].strip()
+            p_str = (qs.get("page") or ["1"])[0].strip()
+            quality = (qs.get("w") or ["thumb"])[0].strip().lower()
+            try:
+                page_no = int(p_str)
+            except ValueError:
+                return self._send_json(400, {"error": "页码必须为整数"})
+            meta = deck_engine.resolve_deck(tid, db, USER_DATA_DIR, DATA_DIR)
+            if not meta:
+                return self._send_json(404, {"error": "该讲暂无本地全量课件 PDF"})
+            try:
+                img_bytes, mime = deck_engine.render_slide_image(
+                    tid=tid,
+                    pdf_path=meta["pdf_path"],
+                    page_no=page_no,
+                    quality=quality,
+                    user_data_dir=USER_DATA_DIR,
+                )
+            except ValueError as exc:
+                return self._send_json(404, {"error": str(exc)})
+            except Exception as exc:
+                return self._send_json(500, {"error": f"课件页渲染失败：{exc}"})
+            self.send_response(200)
+            self.send_header("Content-Type", mime)
+            self.send_header("Content-Length", str(len(img_bytes)))
+            self.send_header("Cache-Control", "public, max-age=86400")
+            self.end_headers()
+            self.wfile.write(img_bytes)
+            return
+
+        if path == "/api/transcript/slide-text":
+            tid = (qs.get("id") or [""])[0].strip()
+            p_str = (qs.get("page") or ["1"])[0].strip()
+            try:
+                page_no = int(p_str)
+            except ValueError:
+                return self._send_json(400, {"error": "页码必须为整数"})
+            meta = deck_engine.resolve_deck(tid, db, USER_DATA_DIR, DATA_DIR)
+            if not meta:
+                return self._send_json(404, {"error": "该讲暂无本地全量课件 PDF"})
+            txt = deck_engine.get_slide_text(tid, meta["pdf_path"], page_no, USER_DATA_DIR, DATA_DIR)
+            title = ""
+            if 1 <= page_no <= len(meta["pages"]):
+                title = meta["pages"][page_no - 1].get("title") or ""
+            return self._send_json(200, {
+                "transcript_id": tid,
+                "page": page_no,
+                "page_count": meta["page_count"],
+                "title": title,
+                "text": txt,
+            })
+
         if path == "/api/transcripts/search":
             q_str = (qs.get("q") or [""])[0].strip()
             course = (qs.get("course") or [""])[0].strip()
@@ -1833,7 +1921,7 @@ class TrainerHandler(BaseHTTPRequestHandler):
                 pass
             return self._send_json(403, {"error": "Cross-origin POST forbidden"})
         path = urlparse(self.path).path
-        max_len = MAX_INGEST_BYTES if path == "/api/studio/ingest-file" else MAX_BODY_BYTES
+        max_len = MAX_INGEST_BYTES if path in ("/api/studio/ingest-file", "/api/transcript/deck/upload") else MAX_BODY_BYTES
         code, body = self._read_json_body(max_bytes=max_len)
         if code != 200 or body is None:
             return self._send_json(code, {"error": "Payload too large" if code == 413 else "Invalid JSON body"})
@@ -2577,6 +2665,37 @@ class TrainerHandler(BaseHTTPRequestHandler):
                 if note_id:
                     c.execute("UPDATE transcript_notes SET card_id=? WHERE id=?", (gid, note_id))
             return self._send_json(200, {"ok": True, "card_id": gid, "term": gobj})
+
+        if path == "/api/transcript/deck/upload":
+            tid = str(body.get("transcript_id") or "").strip()
+            filename = str(body.get("filename") or "lecture_slides.pdf").strip()
+            b64 = str(body.get("content_b64") or "").strip()
+            if not tid or not b64:
+                return self._send_json(400, {"error": "缺少讲义 ID 或 PDF 内容"})
+            with db.conn() as c:
+                tr_row = c.execute("SELECT course FROM lecture_transcripts WHERE id=?", (tid,)).fetchone()
+            course = str(body.get("course") or (tr_row["course"] if tr_row else "")).strip()
+            if not course:
+                return self._send_json(404, {"error": "未找到目标讲义记录"})
+            try:
+                raw_bytes = base64.b64decode(b64)
+            except Exception:
+                return self._send_json(400, {"error": "PDF 内容解码失败"})
+            try:
+                res = deck_engine.save_uploaded_deck(
+                    tid=tid,
+                    course=course,
+                    filename=filename,
+                    raw_bytes=raw_bytes,
+                    db=db,
+                    user_data_dir=USER_DATA_DIR,
+                    now_iso_str=now_iso(),
+                )
+            except RuntimeError as exc:
+                return self._send_json(400, {"error": str(exc)})
+            except Exception as exc:
+                return self._send_json(500, {"error": f"绑定课件 PDF 失败：{exc}"})
+            return self._send_json(200, res)
 
         return self._send_json(404, {"error": "Unknown API endpoint"})
 

@@ -311,6 +311,20 @@ export interface LectureTranscriptDetail extends LectureTranscriptMeta {
   content_md: string;
 }
 
+export interface LectureDeckPage {
+  page: number;
+  title: string;
+}
+
+export interface LectureDeckMeta {
+  available: boolean;
+  transcript_id: string;
+  filename: string;
+  page_count: number;
+  pages: LectureDeckPage[];
+  source_kind: string;
+}
+
 export interface TranscriptSearchHit {
   id: string;
   course: CourseName;

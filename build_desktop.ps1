@@ -65,6 +65,7 @@ try {
         "--hidden-import", "docx",
         "--hidden-import", "pptx",
         "--hidden-import", "video_engine",
+        "--hidden-import", "deck_engine",
         "--collect-all", "webview",
         "--collect-all", "pythonnet",
         "--collect-all", "clr_loader",

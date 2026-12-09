@@ -821,6 +821,74 @@ class TrainerBackendTest(unittest.TestCase):
         self.assertEqual(sc_ip, 200)
         self.assertEqual(imp["transcripts"], 1)
 
+    def test_17_lecture_deck_ondemand_render_and_upload(self) -> None:
+        import base64
+        import fitz
+
+        orig_user_dir = trainer_app.USER_DATA_DIR
+        trainer_app.USER_DATA_DIR = Path(self.tmpdir.name) / "user_data"
+        trainer_app.USER_DATA_DIR.mkdir(parents=True, exist_ok=True)
+        try:
+            # 1. Upload a synthetic 3-page PDF deck bound to a custom transcript
+            sc_tr, cr = self._req("POST", "/api/transcripts/create", {
+                "course": "认知心理学",
+                "title": "第 99 讲 课件按需渲染测试",
+                "topic": "绪论与研究方法",
+                "content_md": "## 一、导论（PPT 第 01–02 页）\n\n测试正文。\n\n## 二、机制（PPT 第 03 页）\n\n详细说明。",
+            })
+            self.assertEqual(sc_tr, 200)
+            tid = cr["id"]
+
+            # Before upload, deck reports available=False cleanly (HTTP 200)
+            sc0, d0 = self._req("GET", f"/api/transcript/deck?id={tid}")
+            self.assertEqual(sc0, 200)
+            self.assertFalse(d0["available"])
+
+            doc = fitz.open()
+            for idx, txt in enumerate(["Slide 1: Intro Overview", "Slide 2: Dual Pathway Model", "Slide 3: Working Memory"]):
+                pg = doc.new_page(width=640, height=360)
+                pg.insert_text((40, 80), txt)
+            pdf_bytes = doc.tobytes()
+            doc.close()
+
+            sc_up, up = self._req("POST", "/api/transcript/deck/upload", {
+                "transcript_id": tid,
+                "filename": "custom_lecture_99.pdf",
+                "content_b64": base64.b64encode(pdf_bytes).decode("ascii"),
+            })
+            self.assertEqual(sc_up, 200)
+            self.assertTrue(up["ok"])
+            self.assertEqual(up["page_count"], 3)
+            self.assertIn("Slide 2", up["pages"][1]["title"])
+
+            # 2. Metadata endpoint returns all 3 pages
+            sc_m, dm = self._req("GET", f"/api/transcript/deck?id={tid}")
+            self.assertEqual(sc_m, 200)
+            self.assertTrue(dm["available"])
+            self.assertEqual(dm["page_count"], 3)
+
+            # 3. On-demand WebP/JPEG rendering for both thumb and hd + disk cache hit
+            for quality in ("thumb", "hd"):
+                with urllib.request.urlopen(
+                    f"{self.base_url}/api/transcript/slide?id={tid}&page=2&w={quality}", timeout=10
+                ) as resp:
+                    self.assertEqual(resp.status, 200)
+                    ctype = resp.headers.get("Content-Type", "")
+                    self.assertTrue(ctype in ("image/webp", "image/jpeg"))
+                    img_bytes = resp.read()
+                    self.assertGreater(len(img_bytes), 500)
+
+            # Out-of-range page cleanly returns 404
+            sc_oob, _ = self._req("GET", f"/api/transcript/slide?id={tid}&page=99&w=thumb")
+            self.assertEqual(sc_oob, 404)
+
+            # 4. Slide text extraction returns actual text for AI Study Canvas
+            sc_tx, stx = self._req("GET", f"/api/transcript/slide-text?id={tid}&page=2")
+            self.assertEqual(sc_tx, 200)
+            self.assertIn("Dual Pathway Model", stx["text"])
+        finally:
+            trainer_app.USER_DATA_DIR = orig_user_dir
+
 
 if __name__ == "__main__":
     unittest.main()
