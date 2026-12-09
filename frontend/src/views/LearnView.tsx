@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import {
+  ArrowUpRight,
   Award,
   BookOpen,
   ChevronLeft,
   ChevronRight,
   Image as ImageIcon,
+  Mic,
   PlayCircle,
   Sparkles,
   Target,
@@ -15,7 +17,19 @@ import { MathText } from '../components/MathText';
 import { QuestionRunner } from '../components/QuestionRunner';
 import { VideoLibraryPanel } from '../components/VideoLibraryPanel';
 import { VisualizerHost } from '../components/visualizers/VisualizerHost';
-import type { CourseItem, CourseName, CourseVideo, GeneratedVideoInfo, GlossaryTerm, MicroLesson, OverviewData, PastExamsPayload, Question, SlideItem } from '../types';
+import type {
+  CourseItem,
+  CourseName,
+  CourseVideo,
+  GeneratedVideoInfo,
+  GlossaryTerm,
+  LectureTranscriptMeta,
+  MicroLesson,
+  OverviewData,
+  PastExamsPayload,
+  Question,
+  SlideItem,
+} from '../types';
 
 interface LearnViewProps {
   courses: CourseItem[];
@@ -23,6 +37,7 @@ interface LearnViewProps {
   glossary: GlossaryTerm[];
   slides: SlideItem[];
   videos: CourseVideo[];
+  transcripts?: LectureTranscriptMeta[];
   generatedVideos?: Record<string, GeneratedVideoInfo>;
   canGenerateVideo?: boolean;
   overview: OverviewData | null;
@@ -31,6 +46,7 @@ interface LearnViewProps {
   selectedTopic: string;
   onSelect: (course: CourseName, topic: string) => void;
   onGoPastExams?: (course: CourseName, tab?: 'papers' | 'drill' | 'ranking') => void;
+  onOpenTranscript?: (id: string) => void;
   onRefresh: () => void;
 }
 
@@ -42,6 +58,7 @@ export const LearnView: React.FC<LearnViewProps> = ({
   glossary,
   slides,
   videos,
+  transcripts = [],
   generatedVideos = {},
   canGenerateVideo = false,
   overview,
@@ -50,6 +67,7 @@ export const LearnView: React.FC<LearnViewProps> = ({
   selectedTopic,
   onSelect,
   onGoPastExams,
+  onOpenTranscript,
   onRefresh,
 }) => {
   const [section, setSection] = useState<LessonSection>('core');
@@ -66,6 +84,13 @@ export const LearnView: React.FC<LearnViewProps> = ({
     : [];
   const topicPastQuestions = curLesson && pastExams
     ? pastExams.questions.filter((q) => q.course === curLesson.course && q.topic === curLesson.topic)
+    : [];
+  const topicTranscripts = curLesson
+    ? transcripts.filter(
+        (t) =>
+          t.course === curLesson.course &&
+          (t.topic === curLesson.topic || (t.topics || []).includes(curLesson.topic))
+      )
     : [];
 
   useEffect(() => {
@@ -295,6 +320,45 @@ export const LearnView: React.FC<LearnViewProps> = ({
                     <div className="pt-3 border-t border-[var(--line)] text-xs text-[var(--text-muted)]">
                       <strong className="text-[var(--text-secondary)]">当期讲义溯源：</strong>
                       {curLesson.source_refs.join(' · ')}
+                    </div>
+                  )}
+
+                  {topicTranscripts.length > 0 && onOpenTranscript && (
+                    <div
+                      className="p-4 rounded-2xl border space-y-2.5"
+                      style={{ background: 'var(--zone-tint)', borderColor: 'var(--line-mid)' }}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-bold flex items-center gap-1.5" style={{ color: 'var(--zone-deep)' }}>
+                          <Mic className="w-4 h-4" />
+                          本章课堂原声精校讲义（关联 {topicTranscripts.length} 讲 · 直读老师原话）
+                        </span>
+                        <span className="text-[11px] text-[var(--text-muted)]">
+                          支持时间戳切换、全文检索与 GPT-5 单节精讲
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {topicTranscripts.map((tr) => (
+                          <button
+                            key={tr.id}
+                            type="button"
+                            onClick={() => onOpenTranscript(tr.id)}
+                            className="text-left p-3 rounded-xl bg-[var(--surface)] border border-[var(--line)] hover:border-[var(--zone-deep)] transition-all cursor-pointer flex items-start justify-between gap-2 group"
+                          >
+                            <div className="min-w-0 space-y-1">
+                              <div className="text-xs font-bold text-[var(--text)] line-clamp-1 group-hover:text-[var(--zone-deep)]">
+                                {tr.title}
+                              </div>
+                              <div className="text-[11px] text-[var(--text-muted)] flex flex-wrap items-center gap-2">
+                                {tr.teacher && <span>{tr.teacher}</span>}
+                                {tr.date_label && <span className="font-mono">{tr.date_label}</span>}
+                                <span className="font-mono">{(tr.char_count / 1000).toFixed(1)}k字</span>
+                              </div>
+                            </div>
+                            <ArrowUpRight className="w-4 h-4 shrink-0 text-[var(--text-muted)] group-hover:text-[var(--zone-deep)] mt-0.5" />
+                          </button>
+                        ))}
+                      </div>
                     </div>
                   )}
 

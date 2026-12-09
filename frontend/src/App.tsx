@@ -10,6 +10,7 @@ import {
   FolderKanban,
   FolderOpen,
   LayoutDashboard,
+  Mic,
   MonitorDown,
   RotateCcw,
   Search,
@@ -30,6 +31,7 @@ import type {
   CourseVideo,
   GeneratedVideoInfo,
   GlossaryTerm,
+  LectureTranscriptMeta,
   MicroLesson,
   OverviewData,
   PastExamsPayload,
@@ -47,11 +49,13 @@ import { GlossaryView } from './views/GlossaryView';
 import { LearnView } from './views/LearnView';
 import { PastExamsView } from './views/PastExamsView';
 import { ReviewView } from './views/ReviewView';
+import { TranscriptsView } from './views/TranscriptsView';
 
 type TabKey =
   | 'dashboard'
   | 'past-exams'
   | 'learn'
+  | 'transcripts'
   | 'review'
   | 'exam'
   | 'glossary'
@@ -100,6 +104,15 @@ export default function App() {
 
   const [courses, setCourses] = useState<CourseItem[]>([]);
   const [videos, setVideos] = useState<CourseVideo[]>([]);
+  const [transcripts, setTranscripts] = useState<LectureTranscriptMeta[]>([]);
+  const [activeTranscriptId, setActiveTranscriptId] = useState<string>('');
+  const [externalAiAsk, setExternalAiAsk] = useState<{
+    id: number;
+    prompt: string;
+    displayLabel: string;
+    extraContext?: string;
+    preferWide?: boolean;
+  } | null>(null);
   const [generatedVideos, setGeneratedVideos] = useState<Record<string, GeneratedVideoInfo>>({});
   const [runtime, setRuntime] = useState<RuntimeInfo | null>(null);
   const [installPromptEvent, setInstallPromptEvent] = useState<any>(null);
@@ -188,7 +201,7 @@ export default function App() {
 
   const loadAll = useCallback(async () => {
     try {
-      const [ov, ls, gl, sl, pe, cs, srs, st, cr, vd, rt, gv] = await Promise.all([
+      const [ov, ls, gl, sl, pe, cs, srs, st, cr, vd, rt, gv, tr] = await Promise.all([
         api.getOverview(),
         api.getMicroLessons(),
         api.getGlossary(),
@@ -201,6 +214,7 @@ export default function App() {
         api.getVideos(),
         api.getRuntime().catch(() => null),
         api.getGeneratedVideos().catch(() => ({})),
+        api.getTranscripts().catch(() => []),
       ]);
 
       // Cold-start auto-recovery if Render ephemeral DB was reset while browser still holds backup
@@ -238,6 +252,7 @@ export default function App() {
                 setCourses(cr);
                 setVideos(vd);
                 setGeneratedVideos(gv);
+                setTranscripts(tr);
                 setRuntime(rt);
                 setLoadError(null);
                 setInitialLoading(false);
@@ -259,6 +274,7 @@ export default function App() {
       setStars(st);
       setCourses(cr);
       setVideos(vd);
+      setTranscripts(tr);
       setGeneratedVideos(gv);
       setRuntime(rt);
       setLoadError(null);
@@ -278,7 +294,7 @@ export default function App() {
 
   const refreshDynamicState = useCallback(async () => {
     try {
-      const [ov, gl, srs, st, cr, vd, ls, pe, sl, gv] = await Promise.all([
+      const [ov, gl, srs, st, cr, vd, ls, pe, sl, gv, tr] = await Promise.all([
         api.getOverview(),
         api.getGlossary(),
         api.getSrsDue(),
@@ -289,6 +305,7 @@ export default function App() {
         api.getPastExams(),
         api.getSlides(),
         api.getGeneratedVideos().catch(() => ({})),
+        api.getTranscripts().catch(() => []),
       ]);
       setOverview(ov);
       setGlossary(gl);
@@ -296,6 +313,7 @@ export default function App() {
       setStars(st);
       setCourses(cr);
       setVideos(vd);
+      setTranscripts(tr);
       setLessons(ls);
       setPastExams(pe);
       setSlides(sl);
@@ -368,6 +386,12 @@ export default function App() {
           label: '微课与短视频',
           icon: <BookOpen className="w-4 h-4" />,
           badge: lessons.length || undefined,
+        },
+        {
+          key: 'transcripts',
+          label: '精校讲义',
+          icon: <Mic className="w-4 h-4" />,
+          badge: transcripts.length || undefined,
         },
         {
           key: 'review',
@@ -840,6 +864,7 @@ export default function App() {
                 glossary={glossary}
                 slides={slides}
                 videos={videos}
+                transcripts={transcripts}
                 generatedVideos={generatedVideos}
                 canGenerateVideo={Boolean(runtime?.capabilities?.video_gen)}
                 overview={overview}
@@ -851,6 +876,24 @@ export default function App() {
                   setSelectedTopic(t);
                 }}
                 onGoPastExams={(c, t) => openPastExams(c, '', t || 'drill')}
+                onOpenTranscript={(tid) => {
+                  setActiveTranscriptId(tid);
+                  setTab('transcripts');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                onRefresh={refreshDynamicState}
+              />
+            )}
+
+            {tab === 'transcripts' && (
+              <TranscriptsView
+                courses={visibleCourses}
+                transcripts={transcripts}
+                glossary={glossary}
+                initialCourse={selectedCourse}
+                initialTranscriptId={activeTranscriptId}
+                onOpenLesson={openLesson}
+                onAskGpt={(payload) => setExternalAiAsk({ id: Date.now(), ...payload })}
                 onRefresh={refreshDynamicState}
               />
             )}
@@ -911,7 +954,7 @@ export default function App() {
             <div className="inline-flex items-center gap-1.5">
               <Sparkles className="w-3.5 h-3.5" style={{ color: 'var(--zone-deep)' }} />
               <span>
-                UniSprint Studio · {courses.length} 门专业课 · {lessons.length} 讲微课（每讲含 90s 动画短视频）· {videos.length} 精选短视频 · {glossary.length} 术语 · Gemini 助教
+                UniSprint Studio · {courses.length} 门专业课 · {lessons.length} 讲微课 · {transcripts.length} 讲精校原文 · {videos.length} 精选短视频 · {glossary.length} 术语 · GPT-5 学习画布
               </span>
             </div>
             <div>快捷键：Ctrl+K 搜索 · Alt+A 问助教 · Space 翻闪卡</div>
@@ -942,6 +985,7 @@ export default function App() {
         topic={selectedTopic}
         pageContext={aiPageContext}
         glossary={glossary}
+        externalAsk={externalAiAsk}
         onBankUpdated={loadAll}
       />
 

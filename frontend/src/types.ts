@@ -281,3 +281,47 @@ export interface AiGradeResult {
   missing_keywords: string[];
   upgrade_sentence: string;
 }
+
+export interface TranscriptHeading {
+  id: string;
+  level: number;
+  text: string;
+}
+
+export interface LectureTranscriptMeta {
+  id: string;
+  course: CourseName;
+  lecture_no: number;
+  date_label: string;
+  period_label: string;
+  teacher: string;
+  kind: string;
+  title: string;
+  topic: string;
+  topics: string[];
+  summary: string;
+  headings: TranscriptHeading[];
+  char_count: number;
+  read_minutes: number;
+  source_file: string;
+  is_custom?: boolean;
+}
+
+export interface LectureTranscriptDetail extends LectureTranscriptMeta {
+  content_md: string;
+}
+
+export interface TranscriptSearchHit {
+  id: string;
+  course: CourseName;
+  lecture_no: number;
+  date_label: string;
+  teacher: string;
+  kind: string;
+  title: string;
+  topic: string;
+  section_heading: string;
+  timestamp: string;
+  snippet: string;
+  match_count: number;
+}

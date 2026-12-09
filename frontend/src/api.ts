@@ -8,6 +8,8 @@ import type {
   ExamPaper,
   GeneratedVideoInfo,
   GlossaryTerm,
+  LectureTranscriptDetail,
+  LectureTranscriptMeta,
   MicroLesson,
   OverviewData,
   PastExamsPayload,
@@ -18,6 +20,7 @@ import type {
   SrsDueData,
   StarredItem,
   SubmitResult,
+  TranscriptSearchHit,
 } from './types';
 
 export interface StoredAiPrefs {
@@ -202,6 +205,38 @@ export const api = {
   getCheatsheets: () => req<CheatSheetsData>('/api/cheatsheets'),
   getGlossary: () => req<GlossaryTerm[]>('/api/glossary'),
   getSlides: () => req<SlideItem[]>('/api/slides'),
+  getTranscripts: (course?: string, topic?: string) => {
+    const q = new URLSearchParams();
+    if (course) q.set('course', course);
+    if (topic) q.set('topic', topic);
+    const qs = q.toString();
+    return req<LectureTranscriptMeta[]>(`/api/transcripts${qs ? `?${qs}` : ''}`);
+  },
+  getTranscript: (id: string) => req<LectureTranscriptDetail>(`/api/transcript?id=${encodeURIComponent(id)}`),
+  searchTranscripts: (query: string, course?: string) => {
+    const q = new URLSearchParams({ q: query });
+    if (course) q.set('course', course);
+    return req<{ query: string; hits: TranscriptSearchHit[]; total_lectures: number }>(`/api/transcripts/search?${q.toString()}`);
+  },
+  createTranscript: (payload: {
+    course: string;
+    title: string;
+    content_md: string;
+    topic?: string;
+    teacher?: string;
+    date_label?: string;
+    kind?: string;
+    source_file?: string;
+  }) =>
+    req<{ ok: boolean; id: string; lecture_no: number; headings_count: number }>('/api/transcripts/create', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteTranscript: (id: string) =>
+    req<{ ok: boolean }>('/api/transcripts/delete', {
+      method: 'POST',
+      body: JSON.stringify({ id }),
+    }),
   getSrsDue: () => req<SrsDueData>('/api/srs/due'),
   reviewSrs: (item_type: 'question' | 'glossary', item_id: string, rating: 1 | 2 | 3 | 4) =>
     req<{ interval_days: number; due_at: string }>('/api/srs/review', {

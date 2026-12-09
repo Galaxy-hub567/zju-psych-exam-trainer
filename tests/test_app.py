@@ -663,6 +663,50 @@ class TrainerBackendTest(unittest.TestCase):
             self.assertIn('"type": "done"', sse_body)
             self.assertIn("codex:tid-stream-1", sse_body)
 
+    def test_15_lecture_transcripts_library_and_search(self) -> None:
+        # 1. All 54 proofread lecture transcripts seeded cleanly across 3 courses (lightweight index omits content_md)
+        sc, items = self._req("GET", "/api/transcripts")
+        self.assertEqual(sc, 200)
+        self.assertEqual(len(items), 54)
+        self.assertNotIn("content_md", items[0])
+        by_c: dict[str, int] = {}
+        for it in items:
+            by_c[it["course"]] = by_c.get(it["course"], 0) + 1
+        self.assertEqual(by_c.get("认知心理学"), 15)
+        self.assertEqual(by_c.get("发展心理学"), 23)
+        self.assertEqual(by_c.get("心理测量"), 16)
+
+        # 2. Topic filtering links directly to LearnView chapters
+        sc, filtered = self._req("GET", "/api/transcripts?course=%E8%AE%A4%E7%9F%A5%E5%BF%83%E7%90%86%E5%AD%A6&topic=%E6%84%8F%E8%AF%86%E4%B8%8E%E5%85%83%E8%AE%A4%E7%9F%A5")
+        self.assertEqual(sc, 200)
+        self.assertGreaterEqual(len(filtered), 2)
+
+        # 3. Lazy single lecture detail returns full markdown + TOC headings
+        sc, detail = self._req("GET", "/api/transcript?id=cog-tr-01")
+        self.assertEqual(sc, 200)
+        self.assertGreater(len(detail["content_md"]), 40000)
+        self.assertGreaterEqual(len(detail["headings"]), 5)
+
+        # 4. Cross-54-lectures full-text search
+        sc, sres = self._req("GET", "/api/transcripts/search?q=%E4%B8%89%E5%B1%B1")
+        self.assertEqual(sc, 200)
+        self.assertGreaterEqual(len(sres["hits"]), 1)
+        self.assertTrue(sres["hits"][0]["snippet"])
+
+        # 5. Custom transcript upload & delete for future courses
+        sc, cr = self._req("POST", "/api/transcripts/create", {
+            "course": "认知心理学",
+            "title": "自定义补充讲义测试",
+            "topic": "绪论与研究方法",
+            "teacher": "测试教授",
+            "content_md": "## 一、导论\n\n[00:01:00] 这是自定义导入的讲义测试文本。",
+        })
+        self.assertEqual(sc, 200)
+        self.assertTrue(cr["ok"])
+        self.assertEqual(cr["headings_count"], 1)
+        sc, _ = self._req("POST", "/api/transcripts/delete", {"id": cr["id"]})
+        self.assertEqual(sc, 200)
+
 
 if __name__ == "__main__":
     unittest.main()

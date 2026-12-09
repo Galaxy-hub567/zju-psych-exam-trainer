@@ -46,11 +46,20 @@ interface ChatMsg {
 
 type WidthMode = 'compact' | 'wide' | 'full';
 
+interface ExternalAskPayload {
+  id: number;
+  prompt: string;
+  displayLabel: string;
+  extraContext?: string;
+  preferWide?: boolean;
+}
+
 interface AiTutorDrawerProps {
   course: CourseName;
   topic: string;
   pageContext: string;
   glossary: GlossaryTerm[];
+  externalAsk?: ExternalAskPayload | null;
   onBankUpdated: () => void;
 }
 
@@ -65,6 +74,7 @@ export const AiTutorDrawer: React.FC<AiTutorDrawerProps> = ({
   topic,
   pageContext,
   glossary,
+  externalAsk,
   onBankUpdated,
 }) => {
   const toast = useToast();
@@ -105,6 +115,7 @@ export const AiTutorDrawer: React.FC<AiTutorDrawerProps> = ({
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const lastExternalIdRef = useRef<number>(0);
 
   const loadStatus = async (forceRefresh = false) => {
     if (forceRefresh) setRefreshingSub(true);
@@ -258,7 +269,7 @@ export const AiTutorDrawer: React.FC<AiTutorDrawerProps> = ({
 
   const sendMessage = async (
     textToSend?: string,
-    opts?: { displayLabel?: string; preferWide?: boolean; overrideModel?: string }
+    opts?: { displayLabel?: string; preferWide?: boolean; overrideModel?: string; extraContext?: string }
   ) => {
     const q = (textToSend ?? input).trim();
     if (!q || sending) return;
@@ -276,11 +287,15 @@ export const AiTutorDrawer: React.FC<AiTutorDrawerProps> = ({
     );
     setStreamReasoning('');
 
+    const mergedContext = opts?.extraContext
+      ? `${opts.extraContext}\n\n${pageContext}`
+      : pageContext;
+
     try {
       const res = await api.aiChatStream(
         {
           message: q,
-          context: pageContext,
+          context: mergedContext,
           provider: effectiveProvider,
           model: opts?.overrideModel || activeModel,
           previous_interaction_id: interactionId || undefined,
@@ -383,6 +398,18 @@ export const AiTutorDrawer: React.FC<AiTutorDrawerProps> = ({
   const cycleWidth = () => {
     setWidthMode((m) => (m === 'compact' ? 'wide' : m === 'wide' ? 'full' : 'compact'));
   };
+
+  useEffect(() => {
+    if (!externalAsk || externalAsk.id === lastExternalIdRef.current) return;
+    lastExternalIdRef.current = externalAsk.id;
+    setOpen(true);
+    if (externalAsk.preferWide) setWidthMode('wide');
+    void sendMessage(externalAsk.prompt, {
+      displayLabel: externalAsk.displayLabel,
+      preferWide: externalAsk.preferWide,
+      extraContext: externalAsk.extraContext,
+    });
+  }, [externalAsk]);
 
   return (
     <>
