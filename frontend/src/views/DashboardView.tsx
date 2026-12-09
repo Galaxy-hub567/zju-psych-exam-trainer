@@ -1,39 +1,52 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
-  Award,
-  BookMarked,
-  Brain,
+  BookOpen,
   Calendar,
   Check,
-  FileText,
-  Film,
-  Flame,
+  ChevronDown,
+  ChevronUp,
+  Clock,
+  FileCheck2,
   FolderPlus,
+  Mic,
   Pause,
   Play,
   RotateCcw,
-  Sparkles,
   Timer,
-  TrendingUp,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import { api } from '../api';
 import { useToast } from '../components/Toast';
-import type { CourseItem, CourseName, MicroLesson, OverviewData, PastExamsPayload, SrsDueData } from '../types';
+import type {
+  CourseItem,
+  CourseName,
+  LastStudyPosition,
+  LectureTranscriptMeta,
+  MicroLesson,
+  OverviewData,
+  PastExamsPayload,
+  SrsDueData,
+} from '../types';
 import { ambientAudio, type AmbientSoundKind } from '../utils/ambientAudio';
 
 interface DashboardViewProps {
   courses: CourseItem[];
+  activeCourse: CourseName;
   overview: OverviewData | null;
   lessons: MicroLesson[];
+  transcripts?: LectureTranscriptMeta[];
   pastExams?: PastExamsPayload | null;
   srsDue?: SrsDueData | null;
   starsCount?: number;
   videosCount?: number;
+  lastPosition?: LastStudyPosition | null;
   activeSemester?: string;
+  onSelectCourse?: (c: CourseName) => void;
+  onResumeLast?: () => void;
   onGoLearn: (course: string, topic: string) => void;
+  onGoTranscript?: (id: string) => void;
   onGoPastExams: (course: CourseName, archiveId?: string, subTab?: 'papers' | 'drill' | 'ranking') => void;
   onGoCheatSheet: () => void;
   onGoReview: () => void;
@@ -45,26 +58,37 @@ interface DashboardViewProps {
 
 const DAY_PLAN = Array.from({ length: 20 }, (_, i) => {
   const day = i + 1;
-  if (day <= 7) return { day, phase: 'Phase 1 · 认知心理学 (期末权重 60%)', course: '认知心理学' as CourseName };
-  if (day <= 13) return { day, phase: 'Phase 2 · 发展心理学 (期末权重 50%)', course: '发展心理学' as CourseName };
-  if (day <= 17) return { day, phase: 'Phase 3 · 心理测量 (期末权重 30%)', course: '心理测量' as CourseName };
+  if (day <= 7) return { day, phase: 'Phase 1 · 认知心理学', course: '认知心理学' as CourseName };
+  if (day <= 13) return { day, phase: 'Phase 2 · 发展心理学', course: '发展心理学' as CourseName };
+  if (day <= 17) return { day, phase: 'Phase 3 · 心理测量', course: '心理测量' as CourseName };
   return {
     day,
-    phase: 'Phase 4 · 全真闭卷模考与盲测清零',
+    phase: 'Phase 4 · 仿真模考与盲测',
     course: (day === 18 ? '认知心理学' : day === 19 ? '发展心理学' : '心理测量') as CourseName,
   };
 });
 
+function accentDot(accent?: string): string {
+  if (accent === 'coral') return 'var(--dio-coral)';
+  if (accent === 'sky') return 'var(--dio-sky)';
+  if (accent === 'amber') return 'var(--dio-amber)';
+  if (accent === 'rose') return 'var(--dio-rose)';
+  return 'var(--dio-mint)';
+}
+
 export const DashboardView: React.FC<DashboardViewProps> = ({
   courses,
+  activeCourse,
   overview,
   lessons,
+  transcripts = [],
   pastExams,
   srsDue,
-  starsCount = 0,
-  videosCount = 0,
-  activeSemester = '全部学期',
+  lastPosition,
+  onSelectCourse,
+  onResumeLast,
   onGoLearn,
+  onGoTranscript,
   onGoPastExams,
   onGoCheatSheet,
   onGoReview,
@@ -74,8 +98,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onRefresh,
 }) => {
   const toast = useToast();
+  const [budgetMin, setBudgetMin] = useState<15 | 30 | 60>(30);
+  const [showSprintPlan, setShowSprintPlan] = useState(false);
   const [selectedDay, setSelectedDay] = useState(1);
-  const [presetSeconds, setPresetSeconds] = useState(30 * 60);
+
+  // Quiet Focus Timer
   const [secondsLeft, setSecondsLeft] = useState(30 * 60);
   const [timerRunning, setTimerRunning] = useState(false);
   const [ambient, setAmbient] = useState<AmbientSoundKind>(() => ambientAudio.getCurrent());
@@ -86,22 +113,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     };
   }, []);
 
-  const switchAmbient = (kind: AmbientSoundKind) => {
-    setAmbient(kind);
-    ambientAudio.play(kind);
-    if (kind !== 'off') {
-      const label = kind === 'rain' ? '轻柔雨声' : kind === 'brown' ? '深度棕噪音' : '白噪音';
-      toast(`已开启专注环境音：${label}`, 'info');
-    }
-  };
-
   useEffect(() => {
     if (!timerRunning) return;
     const t = window.setInterval(() => {
       setSecondsLeft((s) => {
         if (s <= 1) {
           setTimerRunning(false);
-          toast('专注微块计时完成，休息 2 分钟继续下一块！', 'ok');
+          toast('专注时段完成，建议合上答案做 1 轮主动回忆', 'ok');
           return 0;
         }
         return s - 1;
@@ -110,777 +128,586 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     return () => window.clearInterval(t);
   }, [timerRunning, toast]);
 
-  const mm = String(Math.floor(secondsLeft / 60)).padStart(2, '0');
-  const ss = String(secondsLeft % 60).padStart(2, '0');
-  const timerPct = presetSeconds > 0 ? Math.max(0, Math.min(1, secondsLeft / presetSeconds)) : 0;
-  const ringR = 38;
-  const ringC = 2 * Math.PI * ringR;
-
-  const dayMeta = DAY_PLAN[selectedDay - 1];
-  const dayLessons = lessons.filter((l) => l.day_assigned === selectedDay);
-
-  const isSlotDone = (slotIdx: number) =>
-    Boolean(overview?.plan_progress.find((p) => p.day_num === selectedDay && p.slot_idx === slotIdx && p.done));
-
-  const toggleSlot = async (slotIdx: number) => {
-    const nextDone = !isSlotDone(slotIdx);
-    await api.togglePlan(selectedDay, slotIdx, nextDone);
-    toast(nextDone ? `Day ${selectedDay} 微块 #${slotIdx + 1} 已打卡` : `已取消 Day ${selectedDay} 微块 #${slotIdx + 1}`, 'ok');
-    onRefresh();
+  const switchAmbient = (kind: AmbientSoundKind) => {
+    setAmbient(kind);
+    ambientAudio.play(kind);
   };
 
-  const slots =
-    selectedDay <= 17
-      ? [
-          {
-            title: '微块 1（30 min）：极速双语微课 + 90s 短视频 + 交互图解',
-            desc: dayLessons.length
-              ? `今日主攻：${dayLessons.map((d) => d.topic).join('、')}`
-              : `进入《${dayMeta.course}》精简 3 分钟微课卡`,
-            actionLabel: '打开今日微课',
-            onAction: () =>
-              onGoLearn(dayLessons[0]?.course || dayMeta.course, dayLessons[0]?.topic || ''),
-          },
-          {
-            title: '微块 2（30 min）：单元变式闯关（单选/填空/骨架自评）',
-            desc: '只刷非盲测训练题，每道错题自动弹对应微课卡补漏',
-            actionLabel: '开始刷变式题',
-            onAction: () =>
-              onGoLearn(dayLessons[0]?.course || dayMeta.course, dayLessons[0]?.topic || ''),
-          },
-          {
-            title: '微块 3（30 min）：错题回炉 + 5 分钟双语术语快刷',
-            desc: `当前待清错题 ${overview?.total_wrong_due ?? 0} 道 · 隔天新题复测通过即标为已掌握`,
-            actionLabel: overview?.total_wrong_due ? '清空错题队列' : '快刷双语术语',
-            onAction: () => (overview?.total_wrong_due ? onGoReview() : onGoGlossary()),
-          },
-        ]
-      : [
-          {
-            title: '微块 1（45 min）：历年真题结构仿真模考',
-            desc:
-              selectedDay === 18
-                ? '《认知》严格执行 6选5 / 4选3 / 4选3 防雷不超选'
-                : `《${dayMeta.course}》闭卷限时模考`,
-            actionLabel: '开始历年卷模考',
-            onAction: () => onGoExam(dayMeta.course, 'past'),
-          },
-          {
-            title: '微块 2（30 min）：15% 盲测独立卷真实估分',
-            desc: '平时刷题从未曝光的新题集合，检验真实闭卷得分水平',
-            actionLabel: '挑战盲测卷',
-            onAction: () => onGoExam(dayMeta.course, 'blind'),
-          },
-          {
-            title: '微块 3（15 min）：考前 2 小时补漏清单与错题清零',
-            desc: `集中清空剩余 ${overview?.total_wrong_due ?? 0} 道错题并过一遍易混英文词`,
-            actionLabel: '去错题回炉',
-            onAction: onGoReview,
-          },
-        ];
-
-  const activeCourseNames = new Set(courses.map((c) => c.name));
-  const filteredHeatmap = (overview?.topic_heatmap || []).filter((t) =>
-    activeCourseNames.size === 0 ? true : activeCourseNames.has(t.course)
+  const courseLessons = useMemo(
+    () => lessons.filter((l) => l.course === activeCourse),
+    [lessons, activeCourse]
   );
-  const totalTopics = filteredHeatmap.length || lessons.length || 34;
-  const masteredTopics = filteredHeatmap.filter((t) => t.status === 'mastered').length;
-  const totalQuestions =
-    overview?.courses
-      .filter((c) => activeCourseNames.size === 0 || activeCourseNames.has(c.course))
-      .reduce((acc, c) => acc + c.total_questions, 0) || 270;
 
-  const isDefaultPsychThree =
-    courses.length === 3 &&
-    courses.some((c) => c.name === '认知心理学') &&
-    courses.some((c) => c.name === '发展心理学') &&
-    courses.some((c) => c.name === '心理测量');
+  const courseHeatmap = useMemo(
+    () => (overview?.topic_heatmap || []).filter((h) => h.course === activeCourse),
+    [overview, activeCourse]
+  );
+
+  // Determine the single clearest "Next Step" recommendation
+  const nextRecommendation = useMemo(() => {
+    if (lastPosition && lastPosition.course === activeCourse) {
+      const linkedTr = transcripts.find(
+        (t) => t.id === lastPosition.transcriptId || (t.course === activeCourse && (t.topic === lastPosition.topic || t.topics.includes(lastPosition.topic)))
+      );
+      return {
+        isResume: true,
+        title: lastPosition.kind === 'transcript' && lastPosition.transcriptTitle
+          ? `继续阅读：${lastPosition.transcriptTitle}`
+          : `继续：${lastPosition.topic || courseLessons[0]?.topic || activeCourse}`,
+        reason: lastPosition.sectionHeading
+          ? `上次停留在「${lastPosition.sectionHeading}」`
+          : `接续上次在《${lastPosition.course}》的学习进度`,
+        estMin: Math.min(budgetMin, 12),
+        topic: lastPosition.topic || courseLessons[0]?.topic || '',
+        transcriptId: linkedTr?.id,
+      };
+    }
+
+    const needsReview = courseHeatmap.find((h) => h.status === 'needs_review');
+    if (needsReview) {
+      const linkedTr = transcripts.find((t) => t.course === activeCourse && (t.topic === needsReview.topic || t.topics.includes(needsReview.topic)));
+      return {
+        isResume: false,
+        title: `优先补弱：${needsReview.topic}`,
+        reason: `存在 ${needsReview.wrong_due} 道待订正错题 · 建议先看机制与原话再做变式`,
+        estMin: Math.min(budgetMin, 15),
+        topic: needsReview.topic,
+        transcriptId: linkedTr?.id,
+      };
+    }
+
+    const firstUnseen = courseHeatmap.find((h) => h.status === 'unseen') || courseHeatmap[0];
+    const topic = firstUnseen?.topic || courseLessons[0]?.topic || '';
+    const linkedTr = transcripts.find((t) => t.course === activeCourse && (t.topic === topic || t.topics.includes(topic)));
+    return {
+      isResume: false,
+      title: topic ? `开始推进：${topic}` : `进入《${activeCourse}》开始学习`,
+      reason: firstUnseen ? `考纲优先级 ${firstUnseen.exam_priority || '核心'} · 尚未完成首轮掌握` : '从第一章核心机制与课堂原话起步',
+      estMin: Math.min(budgetMin, 15),
+      topic,
+      transcriptId: linkedTr?.id,
+    };
+  }, [lastPosition, activeCourse, courseHeatmap, courseLessons, transcripts, budgetMin]);
+
+  const activeStat = overview?.courses.find((c) => c.course === activeCourse);
+  const wrongDue = overview?.total_wrong_due || 0;
+  const cardDue = srsDue?.counts.glossary || 0;
+  const totalDue = wrongDue + cardDue;
+
+  // Dynamic Today Plan items adapted to selected time budget
+  const todayTasks = useMemo(() => {
+    const list: { id: string; title: string; meta: string; badge: string; run: () => void }[] = [];
+    if (nextRecommendation.topic) {
+      list.push({
+        id: 't-lesson',
+        title: `看懂机制并关答案回忆：${nextRecommendation.topic}`,
+        meta: '3 分钟微课 + 易混对比 + 主动回忆自检',
+        badge: '8 分钟',
+        run: () => onGoLearn(activeCourse, nextRecommendation.topic),
+      });
+    }
+    if (totalDue > 0) {
+      list.push({
+        id: 't-review',
+        title: `清空到期复习队列（${totalDue} 项）`,
+        meta: `${wrongDue} 道错题回炉 · ${cardDue} 张双语词卡`,
+        badge: `${Math.min(10, Math.max(4, totalDue * 2))} 分钟`,
+        run: onGoReview,
+      });
+    }
+    if (budgetMin >= 30 && nextRecommendation.transcriptId && onGoTranscript) {
+      list.push({
+        id: 't-transcript',
+        title: `对照课堂精校原文核实老师口风`,
+        meta: '查本章节原声精校讲义 · 支持划线制卡与课件并列对照',
+        badge: '10 分钟',
+        run: () => onGoTranscript(nextRecommendation.transcriptId!),
+      });
+    }
+    if (budgetMin >= 60) {
+      list.push({
+        id: 't-exam',
+        title: `《${activeCourse}》历年原卷查证 / 定时模拟演练`,
+        meta: `覆盖 ${pastExams?.stats.archive_count || 0} 份原卷档案与隔离盲测`,
+        badge: '25 分钟',
+        run: () => onGoExam(activeCourse, 'past'),
+      });
+    }
+    return list;
+  }, [nextRecommendation, totalDue, wrongDue, cardDue, budgetMin, activeCourse, onGoLearn, onGoReview, onGoTranscript, onGoExam, pastExams]);
+
+  // 20-Day Sprint checklist state
+  const planSet = useMemo(() => {
+    const s = new Set<string>();
+    for (const p of overview?.plan_progress || []) {
+      if (p.done) s.add(`${p.day_num}-${p.slot_idx}`);
+    }
+    return s;
+  }, [overview]);
+
+  const curDayMeta = DAY_PLAN.find((d) => d.day === selectedDay) || DAY_PLAN[0];
+  const dayLessons = lessons.filter((l) => l.day_assigned === selectedDay);
+
+  const toggleSlot = async (day: number, slot: number) => {
+    const cur = planSet.has(`${day}-${slot}`);
+    try {
+      await api.togglePlan(day, slot, !cur);
+      onRefresh();
+    } catch {}
+  };
+
+  const mm = String(Math.floor(secondsLeft / 60)).padStart(2, '0');
+  const ss = String(secondsLeft % 60).padStart(2, '0');
 
   return (
-    <div className="space-y-8">
-      {/* ==================== Commercial Ambient Studio Hero ==================== */}
-      <section className="studio-hero-wash px-5 sm:px-8 pt-7 pb-8 text-center flex flex-col items-center">
-        <div className="inline-flex flex-wrap items-center justify-center gap-2 px-3.5 py-1.5 rounded-full border border-[var(--line)] bg-[var(--surface)] text-xs text-[var(--text-secondary)] shadow-[var(--shadow-1)] mb-4">
-          <span className="w-2 h-2 rounded-full dot-breathe" style={{ background: 'var(--dio-mint-deep)' }} />
-          <span className="font-semibold text-[var(--text)]">UniSprint Studio</span>
-          <span className="text-[var(--text-muted)]">·</span>
-          <span>{activeSemester === '全部学期' ? `共 ${courses.length} 门专业课在线` : `${activeSemester} · ${courses.length} 门专业课`}</span>
-        </div>
-
-        <h1
-          className="text-2xl sm:text-[38px] font-bold tracking-tight leading-[1.18] text-[var(--text)] max-w-2xl"
-          style={{ fontFamily: 'var(--font-display)' }}
-        >
-          {isDefaultPsychThree
-            ? '三门心理学，找到最省力的拿分入口'
-            : `${courses.length} 门专业课，找到最省力的拿分入口`}
-        </h1>
-
-        <p className="mt-3 text-sm sm:text-[15px] text-[var(--text-secondary)] max-w-[42em] leading-relaxed">
-          每门课自动配备{' '}
-          <strong className="text-[var(--text)] font-semibold">{lessons.length} 讲 3 分钟双语微课</strong>、
-          <strong className="text-[var(--text)] font-semibold">90 秒自动配音动画短视频 + {videosCount} 个全网精选短视频</strong>、
-          <strong className="text-[var(--text)] font-semibold">11 个交互实验模拟器</strong> 与{' '}
-          <strong className="text-[var(--text)] font-semibold">历年图文原卷遮罩背题</strong>——下学期任意新专业课一键复刻。
-        </p>
-
-        {/* Quick Telemetry Facts + New Course CTA */}
-        <div className="mt-5 flex flex-wrap items-center justify-center gap-2 text-xs tabular-nums">
-          <span className="px-3 py-1.5 rounded-full bg-[var(--surface)] border border-[var(--line)] text-[var(--text-secondary)] shadow-[var(--shadow-1)]">
-            已练独立题 <strong className="text-[var(--text)]">{overview?.total_practiced_unique ?? 0}</strong> / {totalQuestions}
-          </span>
-          <span className="px-3 py-1.5 rounded-full bg-[var(--surface)] border border-[var(--line)] text-[var(--text-secondary)] shadow-[var(--shadow-1)]">
-            已掌握考点 <strong className="text-[var(--text)]">{masteredTopics}</strong> / {totalTopics}
-          </span>
-          <button
-            type="button"
-            onClick={onGoReview}
-            className="px-3 py-1.5 rounded-full border text-xs font-medium cursor-pointer transition hover:opacity-85 shadow-[var(--shadow-1)]"
-            style={
-              (overview?.total_wrong_due ?? 0) > 0
-                ? {
-                    background: 'var(--dio-coral-tint)',
-                    borderColor: 'var(--dio-coral-deep)',
-                    color: 'var(--dio-coral-deep)',
-                  }
-                : {
-                    background: 'var(--dio-mint-tint)',
-                    borderColor: 'var(--dio-mint-deep)',
-                    color: 'var(--dio-mint-deep)',
-                  }
-            }
-          >
-            待清错题 <strong>{overview?.total_wrong_due ?? 0}</strong> 道
-          </button>
-          <button
-            type="button"
-            onClick={onGoStudio}
-            className="px-3.5 py-1.5 rounded-full border text-xs font-semibold cursor-pointer inline-flex items-center gap-1.5 transition hover:brightness-105 shadow-[var(--shadow-1)]"
-            style={{
-              background: 'var(--dio-mint-deep)',
-              borderColor: 'var(--dio-mint-deep)',
-              color: 'var(--dio-white)',
-            }}
-          >
-            <FolderPlus className="w-3.5 h-3.5" />
-            新建下学期专业课
-          </button>
-        </div>
-
-        {/* Architectural Branching Lines (when 3 courses) + Dynamic Course Cards */}
-        <div className={courses.length === 3 ? 'dh-arch mt-3 w-full' : 'mt-7 w-full'}>
-          {courses.length === 3 && (
-            <div className="dh-arch-lines" aria-hidden="true">
-              <i className="stem" />
-              <i className="node" />
-              <i className="trunk" />
-              <i className="drop d1" />
-              <i className="drop d2" />
-              <i className="drop d3" />
-            </div>
-          )}
-
-          <div
-            className={`grid grid-cols-1 ${
-              courses.length === 1 ? 'md:grid-cols-1 max-w-xl mx-auto' : courses.length === 2 ? 'md:grid-cols-2' : 'md:grid-cols-3'
-            } gap-4 text-left relative z-10`}
-          >
-            {courses.map((c, idx) => {
-              const stat = overview?.courses.find((x) => x.course === c.name);
-              const pct = stat ? Math.round((stat.practiced_questions / Math.max(1, stat.total_questions)) * 100) : 0;
-              const miniR = 17;
-              const miniC = 2 * Math.PI * miniR;
-              return (
-                <button
-                  key={c.id}
-                  type="button"
-                  onClick={() => onGoLearn(c.name, c.first_topic || '')}
-                  className={`dh-kcard zone-${c.accent} text-left cursor-pointer`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="space-y-1 min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="font-mono text-[10px] font-bold tracking-wider" style={{ color: 'var(--zone-deep)' }}>
-                          {String(idx + 1).padStart(2, '0')} · {c.semester}
-                        </span>
-                      </div>
-                      <span
-                        className="inline-block text-[10px] font-medium px-2 py-0.5 rounded-full"
-                        style={{ background: 'var(--zone-tint)', color: 'var(--zone-deep)' }}
-                      >
-                        {c.weight_label}
-                      </span>
-                    </div>
-
-                    {/* Animated Radial Mastery Ring */}
-                    <div className="relative w-11 h-11 shrink-0 flex items-center justify-center" title={`已覆盖 ${pct}% 题库`}>
-                      <svg viewBox="0 0 42 42" className="w-full h-full -rotate-90">
-                        <circle cx="21" cy="21" r={miniR} fill="none" stroke="var(--line)" strokeWidth="3.5" />
-                        <circle
-                          cx="21"
-                          cy="21"
-                          r={miniR}
-                          fill="none"
-                          stroke="var(--zone-deep)"
-                          strokeWidth="3.5"
-                          strokeLinecap="round"
-                          strokeDasharray={miniC}
-                          strokeDashoffset={miniC * (1 - pct / 100)}
-                          style={{ transition: 'stroke-dashoffset 600ms var(--ease)' }}
-                        />
-                      </svg>
-                      <span className="absolute text-[10px] font-mono font-bold tabular-nums text-[var(--text)]">
-                        {pct}%
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="text-[21px] font-bold mt-2 leading-tight text-[var(--text)]" style={{ fontFamily: 'var(--font-display)' }}>
-                    {c.name}
-                  </div>
-                  <div className="text-xs font-semibold mt-0.5" style={{ color: 'var(--zone-deep)' }}>
-                    {c.subtitle}
-                  </div>
-                  <p className="text-xs text-[var(--text-muted)] mt-2 leading-relaxed flex-1">
-                    {c.benefit}
-                  </p>
-
-                  {/* Micro-stats row */}
-                  <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-muted)] font-mono tabular-nums">
-                    <span>{c.lesson_count} 讲微课</span>
-                    <span>·</span>
-                    <span className="inline-flex items-center gap-0.5">
-                      <Film className="w-3 h-3" style={{ color: 'var(--zone-deep)' }} />
-                      {c.lesson_count + c.video_count} 短视频
-                    </span>
-                    <span>·</span>
-                    <span>{c.question_count} 题</span>
-                  </div>
-
-                  {/* Progress & Arrow Pill */}
-                  <div className="mt-3 pt-3 border-t border-[var(--line)] flex items-end justify-between gap-3">
-                    <div className="flex-1">
-                      <div className="flex justify-between text-[11px] tabular-nums text-[var(--text-muted)] mb-1.5">
-                        <span>
-                          掌握 {stat?.mastered_topics ?? 0}/{stat?.total_topics ?? c.lesson_count} 单元
-                        </span>
-                        <span>首做 {stat?.first_accuracy ?? 0}%</span>
-                      </div>
-                      <div className="h-1.5 rounded-full bg-[var(--bg-alt)] overflow-hidden">
-                        <div
-                          className="h-full rounded-full transition-all duration-300"
-                          style={{ width: `${pct}%`, background: 'var(--zone-deep)' }}
-                        />
-                      </div>
-                    </div>
-                    <span className="dh-kgo shrink-0" aria-hidden="true">
-                      <ArrowRight className="w-4 h-4" />
-                    </span>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      </section>
-
-      {/* ==================== Past Exams Showcase Strip ==================== */}
-      {pastExams && pastExams.archives.length > 0 && (
-        <section
-          className="rounded-[22px] border p-5 sm:p-6 shadow-[var(--shadow-1)] space-y-4"
-          style={{ background: 'var(--dio-amber-tint)', borderColor: 'var(--line-mid)' }}
-        >
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <div className="inline-flex items-center gap-1.5 text-xs font-bold" style={{ color: 'var(--dio-amber-deep)' }}>
-                <Award className="w-4 h-4" />
-                <span>应试核心 · 历年真题原卷直通车</span>
+    <div className="space-y-6">
+      {/* Top 2-Column Action-First Workspace */}
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_310px] gap-5 items-start">
+        {/* LEFT: Primary Single-Focus "Next Study Step" Card + Budgeted Schedule */}
+        <div className="space-y-5">
+          {/* Primary Focus Card (Single Dominant Action on Page) */}
+          <section className="studio-panel p-6 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
+              <div className="inline-flex items-center gap-2">
+                <span className="w-2 h-2 rounded-full" style={{ background: 'var(--zone)' }} />
+                <span className="font-semibold text-[var(--text-secondary)]">{activeCourse}</span>
+                <span>·</span>
+                <span>下一步最优先任务</span>
               </div>
-              <h2 className="text-lg font-bold text-[var(--text)] mt-0.5" style={{ fontFamily: 'var(--font-display)' }}>
-                {pastExams.stats.archive_count} 套历年原卷（含 {pastExams.stats.total_images ?? 29} 张原卷插图）+ {pastExams.stats.real_question_count} 道真题直刷
-              </h2>
-            </div>
-            <button
-              type="button"
-              onClick={() => onGoPastExams(courses[0]?.name || '认知心理学', '', 'papers')}
-              className="dh-btn !min-h-[38px] !px-4 !text-xs"
-              style={{ background: 'var(--dio-amber-deep)', color: 'var(--dio-white)' }}
-            >
-              打开历年真题馆
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            {courses.map((courseObj) => {
-              const c = courseObj.name;
-              const arcs = pastExams.archives.filter((a) => a.course === c);
-              const qCount = pastExams.questions.filter((q) => q.course === c).length;
-              return (
-                <div
-                  key={courseObj.id}
-                  className="rounded-2xl bg-[var(--surface)] border border-[var(--line)] p-4 flex flex-col justify-between gap-3"
-                >
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-bold text-[var(--text)]">{c}</span>
-                    <span className="font-mono text-[11px] text-[var(--text-muted)]">{qCount} 道真题</span>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {arcs.length > 0 ? (
-                      arcs.map((a) => (
-                        <button
-                          key={a.id}
-                          type="button"
-                          onClick={() => onGoPastExams(c, a.id, 'papers')}
-                          className="px-2.5 py-1 rounded-full text-[11px] font-medium border border-[var(--line-mid)] bg-[var(--bg-soft)] hover:border-[var(--dio-amber-deep)] text-[var(--text-secondary)] cursor-pointer flex items-center gap-1 transition-colors"
-                        >
-                          <FileText className="w-3 h-3" style={{ color: 'var(--dio-amber-deep)' }} />
-                          {a.year_label}
-                          {(a.image_count || 0) > 0 && (
-                            <span
-                              className="ml-0.5 px-1.5 py-0.2 rounded-full text-[10px] font-mono"
-                              style={{ background: 'var(--dio-amber-tint)', color: 'var(--dio-amber-deep)' }}
-                            >
-                              {a.image_count}图
-                            </span>
-                          )}
-                        </button>
-                      ))
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={onGoStudio}
-                        className="px-2.5 py-1 rounded-full text-[11px] font-medium border border-dashed border-[var(--line-mid)] text-[var(--text-muted)] hover:border-[var(--dio-amber-deep)] cursor-pointer"
-                      >
-                        + 去课程工坊录入原卷
-                      </button>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
-
-      <div className="dio-divider" aria-hidden="true" />
-
-      {/* ==================== Today's 90-Minute Mission Studio ==================== */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        <div className="lg:col-span-8 rounded-[22px] border border-[var(--line)] bg-[var(--surface)] p-6 shadow-[var(--shadow-1)]">
-          <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-            <div>
-              <div className="inline-flex items-center gap-1.5 text-xs font-semibold" style={{ color: 'var(--dio-mint-deep)' }}>
-                <Calendar className="w-4 h-4" />
-                <span>
-                  Day {selectedDay} / 20 · {dayMeta.phase}
-                </span>
-              </div>
-              <h2 className="text-xl font-bold text-[var(--text)] mt-1" style={{ fontFamily: 'var(--font-display)' }}>
-                今日 90 分钟通关任务单
-              </h2>
-            </div>
-            <div className="text-xs text-[var(--text-muted)] tabular-nums">
-              完成 {slots.filter((_, i) => isSlotDone(i)).length} / {slots.length} 微块
-            </div>
-          </div>
-
-          {/* 20-Day Pill Selector */}
-          <div className="flex flex-wrap gap-1.5 mb-5">
-            {DAY_PLAN.map((d) => {
-              const active = d.day === selectedDay;
-              const allDone = [0, 1, 2].every((idx) =>
-                Boolean(overview?.plan_progress.find((p) => p.day_num === d.day && p.slot_idx === idx && p.done))
-              );
-              return (
-                <button
-                  key={d.day}
-                  type="button"
-                  onClick={() => setSelectedDay(d.day)}
-                  className="px-2.5 py-1 rounded-full text-xs font-mono tabular-nums transition-all cursor-pointer border"
-                  style={
-                    active
-                      ? { background: 'var(--dio-mint-deep)', borderColor: 'var(--dio-mint-deep)', color: 'var(--dio-white)', fontWeight: 700 }
-                      : allDone
-                      ? { background: 'var(--dio-mint-tint)', borderColor: 'var(--dio-mint-deep)', color: 'var(--dio-mint-deep)' }
-                      : { background: 'var(--bg-soft)', borderColor: 'var(--line)', color: 'var(--text-muted)' }
-                  }
-                >
-                  D{d.day}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* 3 Mission Slots */}
-          <div className="space-y-3">
-            {slots.map((slot, idx) => {
-              const done = isSlotDone(idx);
-              return (
-                <div
-                  key={idx}
-                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-2xl border transition-all"
-                  style={
-                    done
-                      ? { background: 'var(--dio-mint-tint)', borderColor: 'var(--dio-mint-deep)' }
-                      : { background: 'var(--bg-soft)', borderColor: 'var(--line)' }
-                  }
-                >
-                  <button
-                    type="button"
-                    onClick={() => toggleSlot(idx)}
-                    className="flex items-start gap-3 text-left flex-1 cursor-pointer"
-                  >
-                    <span
-                      className="mt-0.5 w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors"
-                      style={
-                        done
-                          ? { background: 'var(--dio-mint-deep)', borderColor: 'var(--dio-mint-deep)', color: 'var(--dio-white)' }
-                          : { background: 'var(--surface)', borderColor: 'var(--line-strong)' }
-                      }
-                    >
-                      {done && <Check className="w-3.5 h-3.5" strokeWidth={3} />}
-                    </span>
-                    <div>
-                      <div className={`text-sm font-semibold ${done ? 'line-through opacity-75' : 'text-[var(--text)]'}`}>
-                        {slot.title}
-                      </div>
-                      <div className="text-xs text-[var(--text-muted)] mt-0.5">{slot.desc}</div>
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={slot.onAction}
-                    className="dh-btn dh-btn-accent shrink-0 !min-h-[36px] !px-4 !text-xs"
-                  >
-                    {slot.actionLabel}
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Circular Focus Timer & Ambient Audio */}
-        <div className="lg:col-span-4 rounded-[22px] border border-[var(--line)] bg-[var(--surface)] p-6 shadow-[var(--shadow-1)] flex flex-col items-center text-center">
-          <div className="w-full flex items-center justify-between text-xs font-semibold text-[var(--text-secondary)] mb-4">
-            <span className="inline-flex items-center gap-1.5">
-              <Timer className="w-4 h-4" style={{ color: 'var(--dio-coral-deep)' }} />
-              专注微块计时器
-            </span>
-            <span className="text-[var(--text-muted)]">{timerRunning ? '专注中…' : '待启动'}</span>
-          </div>
-
-          <div className="relative w-36 h-36 flex items-center justify-center my-1">
-            <svg viewBox="0 0 96 96" className="w-full h-full -rotate-90">
-              <circle cx="48" cy="48" r={ringR} fill="none" stroke="var(--line)" strokeWidth="6" />
-              <circle
-                cx="48"
-                cy="48"
-                r={ringR}
-                fill="none"
-                stroke="var(--dio-coral-deep)"
-                strokeWidth="6"
-                strokeLinecap="round"
-                strokeDasharray={ringC}
-                strokeDashoffset={ringC * (1 - timerPct)}
-                style={{ transition: 'stroke-dashoffset 400ms linear' }}
-              />
-            </svg>
-            <div className="absolute inset-0 flex flex-col items-center justify-center">
-              <div className="text-3xl font-mono font-bold tabular-nums tracking-tight text-[var(--text)]">
-                {mm}:{ss}
-              </div>
-              <div className="text-[11px] text-[var(--text-muted)]">剩余时间</div>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 mt-4">
-            <button
-              type="button"
-              onClick={() => setTimerRunning((r) => !r)}
-              className="dh-btn !min-h-[38px] !px-5 !text-xs"
-              style={{ background: 'var(--dio-coral-deep)', color: 'var(--dio-white)' }}
-            >
-              {timerRunning ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-              {timerRunning ? '暂停' : '开始专注'}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setTimerRunning(false);
-                setSecondsLeft(presetSeconds);
-              }}
-              className="dh-btn dh-btn-secondary !min-h-[38px] !px-3.5 !text-xs"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              重置
-            </button>
-          </div>
-
-          <div className="flex items-center gap-1.5 mt-3">
-            {[25, 30, 90].map((m) => (
-              <button
-                key={m}
-                type="button"
-                onClick={() => {
-                  setTimerRunning(false);
-                  setPresetSeconds(m * 60);
-                  setSecondsLeft(m * 60);
-                }}
-                className="px-2.5 py-1 rounded-full text-[11px] font-mono border cursor-pointer transition-colors"
-                style={
-                  presetSeconds === m * 60
-                    ? { background: 'var(--dio-coral-tint)', borderColor: 'var(--dio-coral-deep)', color: 'var(--dio-coral-deep)', fontWeight: 600 }
-                    : { background: 'var(--bg-soft)', borderColor: 'var(--line)', color: 'var(--text-muted)' }
-                }
-              >
-                {m}m
-              </button>
-            ))}
-          </div>
-
-          <div className="w-full mt-4 pt-4 border-t border-[var(--line)] space-y-2">
-            <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
-              <span className="inline-flex items-center gap-1 font-medium">
-                {ambient === 'off' ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" style={{ color: 'var(--dio-mint-deep)' }} />}
-                专注环境白噪音（本地合成）
+              <span className="inline-flex items-center gap-1 font-mono tabular-nums">
+                <Clock className="w-3.5 h-3.5" /> 约 {nextRecommendation.estMin} 分钟完成一轮
               </span>
             </div>
-            <div className="grid grid-cols-4 gap-1">
-              {([
-                ['off', '静音'],
-                ['rain', '雨声'],
-                ['brown', '棕噪'],
-                ['white', '白噪'],
-              ] as const).map(([k, lbl]) => (
+
+            <div className="space-y-1.5">
+              <h1 className="text-[24px] sm:text-[26px] font-bold tracking-tight text-[var(--text)] leading-snug">
+                {nextRecommendation.title}
+              </h1>
+              <p className="text-[13.5px] text-[var(--text-secondary)]">{nextRecommendation.reason}</p>
+            </div>
+
+            {/* 3-Step Micro Loop Indicator */}
+            <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-muted)]">
+              <span className="px-2.5 py-1 rounded-[6px] bg-[var(--bg-soft)] border border-[var(--divider)]">
+                1. 看懂机制与原话
+              </span>
+              <span>→</span>
+              <span className="px-2.5 py-1 rounded-[6px] bg-[var(--bg-soft)] border border-[var(--divider)]">
+                2. 关答案主动回忆
+              </span>
+              <span>→</span>
+              <span className="px-2.5 py-1 rounded-[6px] bg-[var(--bg-soft)] border border-[var(--divider)]">
+                3. 做 1 道变式验证
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  if (nextRecommendation.isResume && onResumeLast) onResumeLast();
+                  else if (nextRecommendation.topic) onGoLearn(activeCourse, nextRecommendation.topic);
+                }}
+                className="dh-btn dh-btn-accent !min-h-[40px] !px-5"
+              >
+                <span>{nextRecommendation.isResume ? '继续上次' : '开始今天这一轮'}</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+
+              {nextRecommendation.transcriptId && onGoTranscript && (
                 <button
-                  key={k}
                   type="button"
-                  onClick={() => switchAmbient(k)}
-                  className="py-1 rounded-full text-[11px] border cursor-pointer transition-colors"
-                  style={
-                    ambient === k
-                      ? { background: 'var(--dio-mint-tint)', borderColor: 'var(--dio-mint-deep)', color: 'var(--dio-mint-deep)', fontWeight: 600 }
-                      : { background: 'var(--bg-soft)', borderColor: 'var(--line)', color: 'var(--text-muted)' }
-                  }
+                  onClick={() => onGoTranscript(nextRecommendation.transcriptId!)}
+                  className="dh-btn dh-btn-secondary !min-h-[40px]"
                 >
-                  {lbl}
+                  <Mic className="w-4 h-4" />
+                  <span>直接查老师原文</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => onGoPastExams(activeCourse, '', 'papers')}
+                className="dh-btn dh-btn-secondary !min-h-[40px]"
+              >
+                <FileCheck2 className="w-4 h-4" />
+                <span>看历年原卷</span>
+              </button>
+            </div>
+          </section>
+
+          {/* Today's Budgeted Learning Queue */}
+          <section className="studio-panel p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-[16px] font-bold text-[var(--text)]">今天的安排</h2>
+                <p className="text-xs text-[var(--text-muted)] mt-0.5">
+                  按你今天可用时间动态收敛任务，不堆满屏幕
+                </p>
+              </div>
+              <div className="inline-flex rounded-[8px] border border-[var(--divider)] bg-[var(--bg-soft)] p-0.5 text-xs">
+                {([15, 30, 60] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => {
+                      setBudgetMin(m);
+                      setSecondsLeft(m * 60);
+                      setTimerRunning(false);
+                    }}
+                    className="px-2.5 py-1 rounded-[6px] font-medium cursor-pointer tabular-nums"
+                    style={
+                      budgetMin === m
+                        ? { background: 'var(--action)', color: 'var(--on-action)' }
+                        : { color: 'var(--text-secondary)' }
+                    }
+                  >
+                    {m} 分钟
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="divide-y divide-[var(--divider)] border border-[var(--divider)] rounded-[8px] overflow-hidden">
+              {todayTasks.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={t.run}
+                  className="w-full text-left px-4 py-3 bg-[var(--surface)] hover:bg-[var(--bg-soft)] flex items-center justify-between gap-3 cursor-pointer transition-colors"
+                >
+                  <div className="min-w-0">
+                    <div className="text-[13.5px] font-semibold text-[var(--text)] truncate">{t.title}</div>
+                    <div className="text-xs text-[var(--text-muted)] truncate mt-0.5">{t.meta}</div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="text-[11px] font-mono tabular-nums text-[var(--text-muted)]">{t.badge}</span>
+                    <ArrowRight className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                  </div>
                 </button>
               ))}
             </div>
-          </div>
+          </section>
 
-          <div className="w-full mt-4 pt-4 border-t border-[var(--line)] grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={onGoGlossary}
-              className="px-3 py-2 rounded-xl bg-[var(--bg-soft)] hover:bg-[var(--bg-alt)] border border-[var(--line)] text-xs font-medium text-[var(--text-secondary)] cursor-pointer transition-colors"
-            >
-              5min 术语闪卡
-            </button>
-            <button
-              type="button"
-              onClick={onGoCheatSheet}
-              className="px-3 py-2 rounded-xl bg-[var(--bg-soft)] hover:bg-[var(--bg-alt)] border border-[var(--line)] text-xs font-medium text-[var(--text-secondary)] cursor-pointer transition-colors inline-flex items-center justify-center gap-1"
-            >
-              <BookMarked className="w-3.5 h-3.5" style={{ color: 'var(--dio-coral-deep)' }} />
-              考前小抄 {starsCount > 0 ? `(${starsCount})` : ''}
-            </button>
-          </div>
-        </div>
-      </section>
-
-      {/* ==================== SM-2 Forgetting Curve Alert + Exam Score Estimator ==================== */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div className="lg:col-span-6 rounded-[22px] border border-[var(--line)] bg-[var(--surface)] p-5 shadow-[var(--shadow-1)] flex flex-col justify-between gap-4">
-          <div>
-            <div className="inline-flex items-center gap-1.5 text-xs font-semibold" style={{ color: 'var(--dio-coral-deep)' }}>
-              <Brain className="w-4 h-4" />
-              <span>SM-2 遗忘曲线 · 今日濒临遗忘预警</span>
+          {/* All Courses Compact Matrix */}
+          <section className="studio-panel p-5 space-y-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-[16px] font-bold text-[var(--text)]">我的专业课工作空间</h2>
+              <button
+                type="button"
+                onClick={onGoStudio}
+                className="text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                style={{ color: 'var(--action)' }}
+              >
+                <FolderPlus className="w-3.5 h-3.5" /> 导入新课程
+              </button>
             </div>
-            <h2 className="text-base font-bold text-[var(--text)] mt-1" style={{ fontFamily: 'var(--font-display)' }}>
-              今日待巩固：{srsDue?.counts.questions ?? 0} 道高危题 · {srsDue?.counts.glossary ?? 0} 个双语词
-            </h2>
-            <p className="text-xs text-[var(--text-muted)] mt-1 leading-relaxed">
-              系统根据你在错题与 3D 闪卡中点击的「重来 / 模糊 / 熟练 / 秒杀」自动计算复习间隔，优先抢救最容易忘的考点。
-            </p>
-          </div>
 
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={onGoReview}
-              className="dh-btn !min-h-[36px] !px-4 !text-xs"
-              style={{ background: 'var(--dio-coral-deep)', color: 'var(--dio-white)' }}
-            >
-              抢救待复习题 ({srsDue?.counts.questions ?? 0})
-            </button>
-            <button
-              type="button"
-              onClick={onGoGlossary}
-              className="dh-btn dh-btn-secondary !min-h-[36px] !px-4 !text-xs"
-            >
-              速刷易忘双语词 ({srsDue?.counts.glossary ?? 0})
-            </button>
-            <button
-              type="button"
-              onClick={onGoCheatSheet}
-              className="dh-btn dh-btn-secondary !min-h-[36px] !px-4 !text-xs"
-            >
-              打开考前小抄 / 打印 A4
-            </button>
-          </div>
-        </div>
+            <div className="divide-y divide-[var(--divider)] border border-[var(--divider)] rounded-[8px] overflow-hidden">
+              {courses.map((c) => {
+                const st = overview?.courses.find((x) => x.course === c.name);
+                const trCnt = transcripts.filter((t) => t.course === c.name).length;
+                const isCurrent = c.name === activeCourse;
+                const mastered = st?.mastered_topics || 0;
+                const totalT = st?.total_topics || c.lesson_count || 1;
+                const pct = Math.round((mastered / Math.max(1, totalT)) * 100);
+                return (
+                  <div
+                    key={c.id}
+                    className="px-4 py-3.5 flex flex-wrap items-center justify-between gap-3 bg-[var(--surface)]"
+                    style={isCurrent ? { background: 'var(--bg-soft)' } : undefined}
+                  >
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex items-center gap-2">
+                        <span className="w-2 h-2 rounded-full shrink-0" style={{ background: accentDot(c.accent) }} />
+                        <button
+                          type="button"
+                          onClick={() => onSelectCourse?.(c.name)}
+                          className="text-[14px] font-bold text-[var(--text)] hover:underline cursor-pointer truncate"
+                        >
+                          {c.name}
+                        </button>
+                        <span className="text-[11px] text-[var(--text-muted)]">{c.semester}</span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-3 text-[11.5px] text-[var(--text-muted)] tabular-nums">
+                        <span>章节掌握 {mastered}/{totalT} ({pct}%)</span>
+                        <span>·</span>
+                        <span>{c.lesson_count} 讲微课</span>
+                        <span>·</span>
+                        <span>{trCnt} 讲原文</span>
+                        {st && st.wrong_due > 0 && (
+                          <span style={{ color: 'var(--attention)' }} className="font-semibold">
+                            · {st.wrong_due} 题待订正
+                          </span>
+                        )}
+                      </div>
+                    </div>
 
-        <div className="lg:col-span-6 rounded-[22px] border border-[var(--line)] bg-[var(--surface)] p-5 shadow-[var(--shadow-1)] space-y-3">
-          <div className="flex items-center justify-between">
-            <div className="inline-flex items-center gap-1.5 text-xs font-semibold" style={{ color: 'var(--dio-mint-deep)' }}>
-              <TrendingUp className="w-4 h-4" />
-              <span>全科闭卷实时估分仪 & 20 天冲刺打卡格</span>
-            </div>
-            <span className="text-[11px] text-[var(--text-muted)] font-mono">目标 80–90 分</span>
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-            {courses.map((courseObj) => {
-              const c = courseObj.name;
-              const st = overview?.courses.find((x) => x.course === c);
-              const cov = st ? st.practiced_questions / Math.max(1, st.total_questions) : 0;
-              const acc = st ? st.first_accuracy / 100 : 0;
-              const est = Math.min(96, Math.round(52 + cov * 26 + acc * 16));
-              return (
-                <div
-                  key={courseObj.id}
-                  className={`zone-${courseObj.accent} p-3 rounded-2xl bg-[var(--bg-soft)] border border-[var(--line)] text-center`}
-                >
-                  <div className="text-[11px] text-[var(--text-muted)] truncate">{c.replace('心理学', '')}</div>
-                  <div className="text-xl font-mono font-bold tabular-nums mt-0.5" style={{ color: 'var(--zone-deep)' }}>
-                    {est}
-                    <span className="text-[11px] font-normal text-[var(--text-muted)] ml-0.5">分</span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => onGoLearn(c.name, c.first_topic || '')}
+                        className="px-2.5 py-1.5 rounded-[8px] border border-[var(--line-mid)] bg-[var(--surface)] text-xs font-medium text-[var(--text)] hover:border-[var(--control-border)] cursor-pointer inline-flex items-center gap-1"
+                      >
+                        <BookOpen className="w-3.5 h-3.5" /> 学习
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onGoExam(c.name, 'past')}
+                        className="px-2.5 py-1.5 rounded-[8px] border border-[var(--divider)] bg-[var(--surface)] text-xs font-medium text-[var(--text-secondary)] hover:border-[var(--control-border)] cursor-pointer"
+                      >
+                        模考
+                      </button>
+                    </div>
                   </div>
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+          </section>
+        </div>
 
-          <div className="pt-1">
-            <div className="grid grid-cols-10 sm:grid-cols-20 gap-1" title="20 天打卡热力格（深绿=3微块全完）">
+        {/* RIGHT SIDEBAR: Due Review + Honest Practice Performance + Quiet Focus Timer */}
+        <aside className="space-y-4">
+          {/* Due Review Panel */}
+          <section className="studio-panel p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-[14px] font-bold text-[var(--text)] flex items-center gap-1.5">
+                <RotateCcw className="w-4 h-4 text-[var(--text-muted)]" />
+                到期复习
+              </h2>
+              <span
+                className="px-2 py-0.5 rounded-[6px] text-xs font-mono font-semibold tabular-nums"
+                style={
+                  totalDue > 0
+                    ? { background: 'var(--attention-bg)', color: 'var(--attention)' }
+                    : { background: 'var(--success-bg)', color: 'var(--success)' }
+                }
+              >
+                {totalDue > 0 ? `${totalDue} 项到期` : '已清空'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 text-xs tabular-nums">
+              <div className="p-2.5 rounded-[8px] bg-[var(--bg-soft)] border border-[var(--divider)]">
+                <div className="text-[var(--text-muted)]">待订正错题</div>
+                <div className="text-lg font-bold text-[var(--text)] mt-0.5">{wrongDue}</div>
+              </div>
+              <div className="p-2.5 rounded-[8px] bg-[var(--bg-soft)] border border-[var(--divider)]">
+                <div className="text-[var(--text-muted)]">到期词/摘录卡</div>
+                <div className="text-lg font-bold text-[var(--text)] mt-0.5">{cardDue}</div>
+              </div>
+            </div>
+
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={onGoReview}
+                className="flex-1 dh-btn dh-btn-secondary !min-h-[34px] !text-xs"
+              >
+                {totalDue > 0 ? '立即复习' : '查看错题与词卡'}
+              </button>
+              <button
+                type="button"
+                onClick={onGoGlossary}
+                className="px-3 rounded-[8px] border border-[var(--divider)] bg-[var(--surface)] text-xs text-[var(--text-secondary)] hover:border-[var(--control-border)] cursor-pointer"
+              >
+                术语
+              </button>
+            </div>
+          </section>
+
+          {/* Honest Evidence-Based Practice Performance (Replaces speculative score predictor) */}
+          <section className="studio-panel p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-[14px] font-bold text-[var(--text)]">本次练习表现</h2>
+              <span className="text-[11px] text-[var(--text-muted)]">{activeCourse}</span>
+            </div>
+
+            {activeStat ? (
+              <div className="space-y-2.5 text-xs tabular-nums">
+                <div className="flex items-center justify-between py-1 border-b border-[var(--divider)]">
+                  <span className="text-[var(--text-muted)]">常规题池覆盖</span>
+                  <span className="font-semibold text-[var(--text)]">
+                    {activeStat.practiced_questions} / {activeStat.total_questions} 题
+                  </span>
+                </div>
+                <div className="flex items-center justify-between py-1 border-b border-[var(--divider)]">
+                  <span className="text-[var(--text-muted)]">首次无提示正确率</span>
+                  <span className="font-semibold text-[var(--text)]">
+                    {activeStat.first_total >= 5
+                      ? `${Math.round(activeStat.first_accuracy * 100)}%（n=${activeStat.first_total}）`
+                      : `样本不足（已答 ${activeStat.first_total} 题）`}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between py-1 border-b border-[var(--divider)]">
+                  <span className="text-[var(--text-muted)]">复测正确率</span>
+                  <span className="font-semibold text-[var(--text)]">
+                    {activeStat.retest_total > 0
+                      ? `${Math.round(activeStat.retest_accuracy * 100)}%（n=${activeStat.retest_total}）`
+                      : '暂无复测记录'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between py-1">
+                  <span className="text-[var(--text-muted)]">独立盲测隔离池</span>
+                  <span className="font-mono text-[var(--text-secondary)]">{activeStat.blind_questions} 题未曝光</span>
+                </div>
+              </div>
+            ) : (
+              <div className="text-xs text-[var(--text-muted)]">开始作答后自动统计真实覆盖与首次正确率</div>
+            )}
+
+            <button
+              type="button"
+              onClick={onGoCheatSheet}
+              className="w-full dh-btn dh-btn-secondary !min-h-[34px] !text-xs"
+            >
+              打开考前 A4 速查小抄
+            </button>
+          </section>
+
+          {/* Compact Quiet Focus Timer */}
+          <section className="studio-panel p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-[13.5px] font-bold text-[var(--text)] flex items-center gap-1.5">
+                <Timer className="w-4 h-4 text-[var(--text-muted)]" />
+                专注计时
+              </h2>
+              <span className="font-mono text-lg font-bold tabular-nums text-[var(--text)]">
+                {mm}:{ss}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setTimerRunning((r) => !r)}
+                className="flex-1 dh-btn dh-btn-secondary !min-h-[32px] !text-xs"
+              >
+                {timerRunning ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                <span>{timerRunning ? '暂停' : '开始计时'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setTimerRunning(false);
+                  setSecondsLeft(budgetMin * 60);
+                }}
+                aria-label="重置计时"
+                className="h-8 px-2.5 rounded-[8px] border border-[var(--divider)] bg-[var(--surface)] text-xs text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
+              >
+                重置
+              </button>
+              <button
+                type="button"
+                onClick={() => switchAmbient(ambient === 'off' ? 'rain' : ambient === 'rain' ? 'brown' : 'off')}
+                title="专注环境音（雨声 / 棕噪音 / 关）"
+                className="h-8 px-2.5 rounded-[8px] border border-[var(--divider)] bg-[var(--surface)] text-xs text-[var(--text-secondary)] cursor-pointer inline-flex items-center gap-1"
+              >
+                {ambient === 'off' ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+                <span>{ambient === 'off' ? '静音' : ambient === 'rain' ? '雨声' : '棕噪'}</span>
+              </button>
+            </div>
+          </section>
+        </aside>
+      </div>
+
+      {/* Collapsible Built-In 20-Day Sprint Template (Preserved without cluttering first screen) */}
+      <section className="studio-panel overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setShowSprintPlan((s) => !s)}
+          className="w-full px-5 py-3.5 flex items-center justify-between text-left hover:bg-[var(--bg-soft)] cursor-pointer"
+        >
+          <div className="flex items-center gap-2 text-[13.5px] font-semibold text-[var(--text)]">
+            <Calendar className="w-4 h-4 text-[var(--text-muted)]" />
+            <span>内置 20 天三门课冲刺排程模板（D1–D20）</span>
+            <span className="text-xs font-normal text-[var(--text-muted)]">
+              已完成 {planSet.size} 个打卡块
+            </span>
+          </div>
+          {showSprintPlan ? <ChevronUp className="w-4 h-4 text-[var(--text-muted)]" /> : <ChevronDown className="w-4 h-4 text-[var(--text-muted)]" />}
+        </button>
+
+        {showSprintPlan && (
+          <div className="px-5 pb-5 pt-2 border-t border-[var(--divider)] space-y-4">
+            <div className="flex flex-wrap gap-1.5">
               {DAY_PLAN.map((d) => {
-                const cnt = [0, 1, 2].filter((idx) =>
-                  Boolean(overview?.plan_progress.find((p) => p.day_num === d.day && p.slot_idx === idx && p.done))
-                ).length;
-                const bg =
-                  cnt === 3
-                    ? 'var(--dio-mint-deep)'
-                    : cnt === 2
-                    ? 'var(--dio-mint)'
-                    : cnt === 1
-                    ? 'var(--dio-mint-tint)'
-                    : 'var(--bg-alt)';
+                const doneCnt = [0, 1, 2].filter((s) => planSet.has(`${d.day}-${s}`)).length;
+                const active = selectedDay === d.day;
                 return (
                   <button
                     key={d.day}
                     type="button"
                     onClick={() => setSelectedDay(d.day)}
-                    title={`Day ${d.day}：已完成 ${cnt}/3 微块`}
-                    className="h-5 rounded-md border border-[var(--line)] cursor-pointer transition-transform hover:scale-110"
-                    style={{ background: bg }}
-                  />
+                    className="w-11 h-9 rounded-[8px] border text-xs font-mono font-semibold tabular-nums cursor-pointer flex flex-col items-center justify-center"
+                    style={
+                      active
+                        ? { background: 'var(--action)', borderColor: 'var(--action)', color: 'var(--on-action)' }
+                        : doneCnt === 3
+                        ? { background: 'var(--success-bg)', borderColor: 'var(--success)', color: 'var(--success)' }
+                        : { background: 'var(--surface)', borderColor: 'var(--divider)', color: 'var(--text-secondary)' }
+                    }
+                  >
+                    <span>D{d.day}</span>
+                  </button>
                 );
               })}
             </div>
-          </div>
-        </div>
-      </section>
 
-      {/* ==================== Dynamic Topic Mastery Heatmap ==================== */}
-      <section className="rounded-[22px] border border-[var(--line)] bg-[var(--surface)] p-6 shadow-[var(--shadow-1)]">
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
-          <div>
-            <div className="inline-flex items-center gap-1.5 text-xs font-semibold" style={{ color: 'var(--dio-sky-deep)' }}>
-              <Flame className="w-4 h-4" />
-              <span>{totalTopics} 个一级考点单元覆盖与隔天复测热力图</span>
-            </div>
-            <h2 className="text-lg font-bold text-[var(--text)] mt-0.5" style={{ fontFamily: 'var(--font-display)' }}>
-              点击任意考点胶囊，直达 3 分钟双语微课与 90s 动画短视频
-            </h2>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3 text-xs text-[var(--text-muted)]">
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-full bg-[var(--line-mid)]" /> 未开始
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-full" style={{ background: 'var(--dio-sky-deep)' }} /> 练习中
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-full" style={{ background: 'var(--dio-coral-deep)' }} /> 需回炉
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-full" style={{ background: 'var(--dio-mint-deep)' }} /> 隔天已掌握
-            </span>
-          </div>
-        </div>
-
-        <div className="space-y-5">
-          {courses.map((courseObj) => {
-            const course = courseObj.name;
-            const items = overview?.topic_heatmap.filter((t) => t.course === course) || [];
-            return (
-              <div key={courseObj.id} className={`zone-${courseObj.accent}`}>
-                <div className="flex items-center gap-2 mb-2.5">
-                  <span className="w-2 h-2 rounded-full" style={{ background: 'var(--zone-deep)' }} />
-                  <span className="text-xs font-bold text-[var(--text)]">{course}</span>
-                  <span className="text-[11px] text-[var(--text-muted)] tabular-nums">({items.length} 单元)</span>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {items.map((item) => {
-                    const styleMap: Record<string, React.CSSProperties> = {
-                      mastered: {
-                        background: 'var(--dio-mint-tint)',
-                        borderColor: 'var(--dio-mint-deep)',
-                        color: 'var(--dio-mint-deep)',
-                      },
-                      needs_review: {
-                        background: 'var(--dio-coral-tint)',
-                        borderColor: 'var(--dio-coral-deep)',
-                        color: 'var(--dio-coral-deep)',
-                      },
-                      practicing: {
-                        background: 'var(--dio-sky-tint)',
-                        borderColor: 'var(--dio-sky-deep)',
-                        color: 'var(--dio-sky-deep)',
-                      },
-                      unseen: {
-                        background: 'var(--bg-soft)',
-                        borderColor: 'var(--line)',
-                        color: 'var(--text-secondary)',
-                      },
-                    };
-                    return (
-                      <button
-                        key={item.topic}
-                        type="button"
-                        onClick={() => onGoLearn(item.course, item.topic)}
-                        style={styleMap[item.status] || styleMap.unseen}
-                        className="px-3 py-1.5 rounded-full border text-xs font-medium cursor-pointer transition-transform hover:-translate-y-0.5 flex items-center gap-1.5"
-                      >
-                        <Sparkles className="w-3 h-3 opacity-70" />
-                        <span>{item.topic}</span>
-                        {item.wrong_due > 0 && (
-                          <span className="font-mono text-[10px] font-bold">({item.wrong_due})</span>
-                        )}
-                      </button>
-                    );
-                  })}
+            <div className="p-4 rounded-[8px] bg-[var(--bg-soft)] border border-[var(--divider)] space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-bold text-[var(--text)]">
+                  Day {curDayMeta.day} · {curDayMeta.phase}
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {dayLessons.map((dl) => (
+                    <button
+                      key={dl.id}
+                      type="button"
+                      onClick={() => onGoLearn(dl.course, dl.topic)}
+                      className="source-chip"
+                    >
+                      打开微课：{dl.topic} →
+                    </button>
+                  ))}
                 </div>
               </div>
-            );
-          })}
-        </div>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                {[
+                  { idx: 0, label: '时段 A（30m）· 看懂微课与老师原文' },
+                  { idx: 1, label: '时段 B（30m）· 关答案回忆与变式刷题' },
+                  { idx: 2, label: '时段 C（30m）· 错题清零与术语闪卡' },
+                ].map((sl) => {
+                  const checked = planSet.has(`${selectedDay}-${sl.idx}`);
+                  return (
+                    <button
+                      key={sl.idx}
+                      type="button"
+                      onClick={() => toggleSlot(selectedDay, sl.idx)}
+                      className="p-3 rounded-[8px] border text-left text-xs flex items-center gap-2 cursor-pointer"
+                      style={
+                        checked
+                          ? { background: 'var(--success-bg)', borderColor: 'var(--success)', color: 'var(--success)' }
+                          : { background: 'var(--surface)', borderColor: 'var(--divider)', color: 'var(--text-secondary)' }
+                      }
+                    >
+                      <span
+                        className="w-4 h-4 rounded-[4px] border flex items-center justify-center shrink-0"
+                        style={
+                          checked
+                            ? { background: 'var(--success)', borderColor: 'var(--success)', color: '#fff' }
+                            : { borderColor: 'var(--control-border)' }
+                        }
+                      >
+                        {checked && <Check className="w-3 h-3" />}
+                      </span>
+                      <span className="font-medium">{sl.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
       </section>
     </div>
   );

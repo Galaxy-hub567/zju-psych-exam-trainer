@@ -1,65 +1,77 @@
 /* ============================================================
-   ZJU Psych Studio — D.I.O Design System Tokens & Editorial Motion
-   Pure paper (#FFFFFF), warm espresso ink (#2A2422), Mint / Coral / Sky
-   Course Zones, warm dim mode (html.dim), and tactile motion.
+   UniSprint Studio v3 — Editorial Paper, Ink & Cobalt Design System
+   WCAG 2.2 AA verified contrast (15.49:1 light / 13.98:1 dark).
+   Course zone colors strictly scoped to subtle identity accents;
+   global interactive actions fixed to Cobalt (--action).
    ============================================================ */
 
 :root {
-  /* ---------- Brand & Course Zone Palette ---------- */
-  /* 认知心理学 · Mint */
-  --dio-mint: #4FBFA6;
-  --dio-mint-deep: #136A5A;
-  --dio-mint-tint: #EAF6EF;
+  color-scheme: light;
 
-  /* 发展心理学 · Coral */
-  --dio-coral: #F08B7E;
-  --dio-coral-deep: #A63C2E;
-  --dio-coral-tint: #FDEFEA;
+  /* ---------- Core Editorial Surfaces (Light: Warm Paper) ---------- */
+  --canvas: #F5F3EE;
+  --surface: #FFFEFB;
+  --elevated: #FFFFFF;
+  --surface-sunken: #ECE8DF;
 
-  /* 心理测量 · Sky */
-  --dio-sky: #8FD2EE;
-  --dio-sky-deep: #1A5C79;
-  --dio-sky-tint: #F2F8F8;
+  /* ---------- Ink & Structural Borders ---------- */
+  --text: #19252D;
+  --text-secondary: #3A4953;
+  --text-muted: #54616A;
+  --divider: #DEDAD2;
+  --control-border: #78858E;
 
-  /* Highlights & Emotion */
-  --dio-amber: #FBD24B;
-  --dio-amber-deep: #6E4C00;
-  --dio-amber-tint: #FEF7E1;
+  /* ---------- Global Primary Action (Cobalt Ink — Fixed across courses) ---------- */
+  --action: #344EB1;
+  --action-hover: #293F96;
+  --on-action: #FFFFFF;
+  --action-subtle: #E9EEFF;
+  --focus-ring: #344EB1;
 
-  --dio-rose: #E63A72;
-  --dio-rose-deep: #9C1240;
-  --dio-rose-tint: #FDEAEB;
+  /* ---------- Semantic Status Roles ---------- */
+  --success: #05634B;
+  --success-bg: #E6F5EE;
+  --attention: #805400;
+  --attention-bg: #FFF2CC;
+  --error: #AA283D;
+  --error-bg: #FDECEF;
 
-  /* ---------- Paper & Espresso Ink ---------- */
+  /* ---------- Course Identity Accents (Small markers / rail bars ONLY) ---------- */
+  --dio-mint: #2D9A82;
+  --dio-mint-deep: #0E6250;
+  --dio-mint-tint: #E6F4EF;
+
+  --dio-coral: #D46759;
+  --dio-coral-deep: #9E3426;
+  --dio-coral-tint: #FCECE9;
+
+  --dio-sky: #4D9DC4;
+  --dio-sky-deep: #155575;
+  --dio-sky-tint: #EAF3F8;
+
+  --dio-amber: #D9A026;
+  --dio-amber-deep: #805400;
+  --dio-amber-tint: #FFF2CC;
+
+  --dio-rose: #C73866;
+  --dio-rose-deep: #961442;
+  --dio-rose-tint: #FCEAEF;
+
+  /* ---------- Legacy Compatibility Aliases ---------- */
   --dio-white: #FFFFFF;
-  --dio-paper: #FFFFFF;
-  --dio-paper-2: #F6F6F4;
-  --dio-paper-soft: #FBFAF8;
-  --dio-ink-900: #2A2422;
-  --dio-ink-700: #4A423E;
-  --dio-ink-500: #6B625C;
-  --dio-ink-300: #CFC5BA;
-  --dio-ink-100: #EDE5DA;
+  --dio-paper: var(--canvas);
+  --dio-paper-2: #ECE9E2;
+  --dio-paper-soft: #F9F7F3;
+  --bg: var(--canvas);
+  --bg-alt: #ECE9E2;
+  --bg-soft: #F8F6F1;
+  --line: var(--divider);
+  --line-mid: #C7C2B8;
+  --line-strong: var(--control-border);
 
-  --dio-mint-hover: #45B39B;
-  --dio-coral-hover: #EE8271;
-
-  /* ---------- Semantic Roles ---------- */
-  --bg: var(--dio-paper);
-  --bg-alt: var(--dio-paper-2);
-  --bg-soft: var(--dio-paper-soft);
-  --surface: var(--dio-white);
-  --surface-sunken: var(--dio-ink-100);
-  --text: var(--dio-ink-900);
-  --text-secondary: var(--dio-ink-700);
-  --text-muted: var(--dio-ink-500);
-  --line: var(--dio-ink-100);
-  --line-mid: var(--dio-ink-300);
-  --line-strong: #8C8178;
-
-  --primary: var(--dio-coral);
-  --primary-deep: var(--dio-coral-deep);
-  --primary-tint: var(--dio-coral-tint);
+  --primary: var(--action);
+  --primary-deep: var(--action);
+  --primary-tint: var(--action-subtle);
   --accent: var(--dio-mint);
   --accent-deep: var(--dio-mint-deep);
   --accent-tint: var(--dio-mint-tint);
@@ -67,114 +79,133 @@
   --calm-deep: var(--dio-sky-deep);
   --calm-tint: var(--dio-sky-tint);
   --warm: var(--dio-amber);
-  --warm-deep: var(--dio-amber-deep);
-  --warm-tint: var(--dio-amber-tint);
+  --warm-deep: var(--attention);
+  --warm-tint: var(--attention-bg);
 
-  /* Active Zone defaults to Mint */
+  /* Active Course Identity Marker (Defaults to Mint) */
   --zone: var(--dio-mint);
   --zone-tint: var(--dio-mint-tint);
   --zone-deep: var(--dio-mint-deep);
 
-  /* Compatibility aliases for visualizers, QuestionRunner & CommandPalette */
-  --bg-canvas: var(--bg);
-  --bg-paper: var(--bg-soft);
+  /* Visualizer & Legacy Component Aliases */
+  --bg-canvas: var(--canvas);
+  --bg-paper: var(--surface);
   --bg-card: var(--surface);
   --bg-subtle: var(--bg-alt);
   --text-ink: var(--text);
-  --border-soft: var(--line);
-  --accent-blue: var(--zone-deep);
-  --accent-blue-soft: var(--zone-tint);
-  --accent-emerald: var(--dio-mint-deep);
-  --accent-emerald-soft: var(--dio-mint-tint);
+  --border-soft: var(--divider);
+  --accent-blue: var(--action);
+  --accent-blue-soft: var(--action-subtle);
+  --accent-emerald: var(--success);
+  --accent-emerald-soft: var(--success-bg);
   --accent-terra: var(--dio-coral-deep);
   --accent-terra-soft: var(--dio-coral-tint);
-  --accent-amber: var(--dio-amber-deep);
-  --accent-amber-soft: var(--dio-amber-tint);
+  --accent-amber: var(--attention);
+  --accent-amber-soft: var(--attention-bg);
 
-  /* ---------- Typography ---------- */
-  --font-sans: "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Noto Sans SC",
-    "Source Han Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui,
-    -apple-system, "Segoe UI", sans-serif;
-  --font-display: ui-rounded, "SF Pro Rounded", "Hiragino Maru Gothic ProN", "PingFang SC",
-    "HarmonyOS Sans SC", "MiSans", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
-  --font-mono: "SFMono-Regular", "Cascadia Mono", "JetBrains Mono", Consolas,
+  /* ---------- Typography (Windows Native First, Offline Safe) ---------- */
+  --font-sans: "Segoe UI", "Microsoft YaHei UI", "PingFang SC", "Noto Sans SC",
+    "Source Han Sans SC", system-ui, -apple-system, sans-serif;
+  --font-display: "Segoe UI", "Microsoft YaHei UI", "PingFang SC", "Noto Sans SC",
+    system-ui, sans-serif;
+  --font-serif: "Songti SC", "SimSun", "NSimSun", "Noto Serif SC", Georgia, serif;
+  --font-mono: "Cascadia Mono", "SFMono-Regular", Consolas, "JetBrains Mono",
     "Liberation Mono", monospace;
 
-  /* ---------- Radii ---------- */
-  --r-xs: 8px;
-  --r-sm: 12px;
-  --r-md: 18px;
-  --r-lg: 22px;
-  --r-xl: 32px;
+  /* ---------- Disciplined Radii (Linear / Craft Precision) ---------- */
+  --r-control: 8px;
+  --r-card: 10px;
+  --r-modal: 12px;
+  --r-xs: 6px;
+  --r-sm: 8px;
+  --r-md: 10px;
+  --r-lg: 12px;
+  --r-xl: 14px;
   --r-full: 999px;
 
-  /* ---------- Warm Espresso Shadows ---------- */
-  --shadow-1: 0 1px 2px rgba(90, 66, 50, 0.06);
-  --shadow-2: 0 6px 18px rgba(90, 66, 50, 0.08);
-  --shadow-3: 0 18px 44px rgba(90, 66, 50, 0.12);
-  --shadow-mint: 0 14px 32px -18px rgba(19, 106, 90, 0.45);
-  --shadow-coral: 0 8px 18px -12px rgba(166, 60, 46, 0.55);
+  /* ---------- Quiet Elevation (Shadows reserved for popovers/modals) ---------- */
+  --shadow-1: 0 1px 2px rgba(25, 37, 45, 0.04);
+  --shadow-2: 0 4px 14px rgba(25, 37, 45, 0.08);
+  --shadow-3: 0 14px 36px rgba(25, 37, 45, 0.14);
 
-  /* ---------- Motion ---------- */
-  --dur-fast: 120ms;
-  --dur: 200ms;
-  --dur-slow: 320ms;
-  --ease: cubic-bezier(0.22, 0.8, 0.32, 1);
-  --ease-soft: cubic-bezier(0.34, 1.26, 0.64, 1);
+  /* ---------- Calm, Crisp Motion ---------- */
+  --dur-fast: 100ms;
+  --dur: 160ms;
+  --dur-slow: 200ms;
+  --ease: cubic-bezier(0.2, 0, 0, 1);
 
-  --page-max: 1160px;
+  --page-max: 1280px;
 }
 
-/* ---------- Warm Dim Mode (html.dim) ---------- */
+/* ---------- Editorial Dark Mode (Slate Ink & Periwinkle Action) ---------- */
 html.dim {
   color-scheme: dark;
-  --dio-paper: #1A1918;
-  --dio-white: #141210;
-  --dio-paper-2: #242220;
-  --dio-paper-soft: #242220;
-  --bg: #1A1918;
-  --bg-alt: #242220;
-  --bg-soft: #242220;
-  --surface: #211F1D;
-  --surface-sunken: #2D2A27;
-  --text: #F4EFEA;
-  --text-secondary: #CFC6BE;
-  --text-muted: #A09890;
-  --line: #35312D;
-  --line-mid: #4B453F;
-  --line-strong: #6E655D;
-  --dio-ink-100: #35312D;
-  --primary: #C96A5E;
-  --dio-coral: #C96A5E;
-  --dio-coral-hover: #B35A50;
-  --dio-mint-tint: #16302A;  --dio-mint-deep: #63D9BC;
-  --dio-coral-tint: #331F1B; --dio-coral-deep: #FFA494;
-  --dio-sky-tint: #162932;   --dio-sky-deep: #88D0EE;
-  --dio-amber-tint: #2E2916; --dio-amber-deep: #F7D25E;
-  --dio-rose-tint: #2E1620;  --dio-rose-deep: #FF86AF;
-  --accent-deep: #63D9BC;
-  --accent-tint: #16302A;
-  --calm-deep: #88D0EE;
-  --calm-tint: #162932;
-  --warm-tint: #2E2916;
-  --warm-deep: #F7D25E;
-  --primary-tint: #331F1B;
-  --primary-deep: #FFA494;
-  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.35);
-  --shadow-2: 0 6px 18px rgba(0, 0, 0, 0.45);
-  --shadow-3: 0 18px 44px rgba(0, 0, 0, 0.58);
+  --canvas: #12191F;
+  --surface: #182027;
+  --elevated: #202C36;
+  --surface-sunken: #0E1419;
+
+  --text: #E8EDF1;
+  --text-secondary: #C5D0D8;
+  --text-muted: #A5B1BB;
+  --divider: #36434D;
+  --control-border: #728491;
+
+  --action: #9AADFF;
+  --action-hover: #B0C0FF;
+  --on-action: #111A32;
+  --action-subtle: #242F50;
+  --focus-ring: #AAB8FF;
+
+  --success: #88DFC1;
+  --success-bg: #17342D;
+  --attention: #F5CD72;
+  --attention-bg: #372A14;
+  --error: #FFABB6;
+  --error-bg: #3E222A;
+
+  --dio-white: #182027;
+  --dio-paper: var(--canvas);
+  --dio-paper-2: #1E2830;
+  --dio-paper-soft: #1B242C;
+  --bg: var(--canvas);
+  --bg-alt: #1E2830;
+  --bg-soft: #1B242C;
+  --line: var(--divider);
+  --line-mid: #475663;
+  --line-strong: var(--control-border);
+
+  --dio-mint-tint: #15312A;   --dio-mint-deep: #7ADCC3;
+  --dio-coral-tint: #351E1B;  --dio-coral-deep: #FFA799;
+  --dio-sky-tint: #162B38;    --dio-sky-deep: #8FD2F0;
+  --dio-amber-tint: #372A14;  --dio-amber-deep: #F5CD72;
+  --dio-rose-tint: #341925;   --dio-rose-deep: #FF94B8;
+
+  --accent-deep: #7ADCC3;
+  --accent-tint: #15312A;
+  --calm-deep: #8FD2F0;
+  --calm-tint: #162B38;
+  --warm-tint: #372A14;
+  --warm-deep: #F5CD72;
+  --primary-tint: var(--action-subtle);
+  --primary-deep: var(--action);
+
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-2: 0 6px 18px rgba(0, 0, 0, 0.42);
+  --shadow-3: 0 16px 40px rgba(0, 0, 0, 0.56);
 }
 
-/* ---------- Large Text & Reduced Motion ---------- */
+/* ---------- Accessible Text Scaling & Reduced Motion ---------- */
 html[data-text="lg"] {
-  font-size: 17.5px;
+  font-size: 17px;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  :root {
-    --dur-fast: 1ms;
-    --dur: 1ms;
-    --dur-slow: 1ms;
+  *, *::before, *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
   }
 }
 
@@ -183,7 +214,13 @@ html[data-motion="reduced"] * {
   transition-duration: 1ms !important;
 }
 
-/* ---------- Zone Modifiers ---------- */
+/* ---------- WCAG 2.2 AA Focus Visible Ring ---------- */
+:where(button, a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* ---------- Course Zone Identity Modifiers ---------- */
 .zone-cog, .zone-mint {
   --zone: var(--dio-mint);
   --zone-tint: var(--dio-mint-tint);
@@ -210,224 +247,176 @@ html[data-motion="reduced"] * {
   --zone-deep: var(--dio-rose-deep);
 }
 
-/* ---------- Commercial Studio Ambient & Sidebar Polish ---------- */
+/* ---------- Editorial Panels, Navigation Rail & Signature Source Chip ---------- */
 .studio-hero-wash {
   position: relative;
-  border-radius: var(--r-xl);
-  background:
-    radial-gradient(62% 72% at 18% 0%, color-mix(in srgb, var(--dio-mint-tint) 68%, transparent), transparent 72%),
-    radial-gradient(56% 68% at 84% 6%, color-mix(in srgb, var(--dio-coral-tint) 58%, transparent), transparent 72%),
-    radial-gradient(48% 60% at 52% 100%, color-mix(in srgb, var(--dio-sky-tint) 55%, transparent), transparent 76%),
-    var(--surface);
-  border: 1px solid var(--line);
-  box-shadow: var(--shadow-1);
+  border-radius: var(--r-card);
+  background: var(--surface);
+  border: 1px solid var(--divider);
+}
+
+.studio-panel {
+  border-radius: var(--r-card);
+  background: var(--surface);
+  border: 1px solid var(--divider);
 }
 
 .studio-rail {
-  background: color-mix(in srgb, var(--bg-soft) 92%, var(--bg));
-  border-right: 1px solid var(--line);
+  background: var(--canvas);
+  border-right: 1px solid var(--divider);
+}
+
+.source-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: var(--r-control);
+  border: 1px solid var(--divider);
+  background: var(--bg-soft);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
+}
+.source-chip:hover {
+  border-color: var(--action);
+  color: var(--action);
+  background: var(--action-subtle);
+}
+
+.reader-serif {
+  font-family: var(--font-serif);
 }
 
 .video-stage {
   position: relative;
   width: 100%;
   aspect-ratio: 16 / 9;
-  border-radius: var(--r-md);
+  border-radius: var(--r-card);
   overflow: hidden;
-  background: #141210;
-  border: 1px solid var(--line-mid);
-  box-shadow: var(--shadow-2);
+  background: #12191F;
+  border: 1px solid var(--divider);
 }
 
-/* ---------- Sticky Frosted Header ---------- */
+/* ---------- Sticky Workspace Topbar ---------- */
 .ds-head {
   position: sticky;
   top: 0;
-  z-index: 40;
-  border-bottom: 1px solid transparent;
-  background: var(--bg);
-  transition: background var(--dur) var(--ease), box-shadow var(--dur) var(--ease), border-color var(--dur) var(--ease);
+  z-index: 35;
+  border-bottom: 1px solid var(--divider);
+  background: var(--canvas);
+  transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease);
 }
 .ds-head[data-state='scrolled'] {
-  background: color-mix(in srgb, var(--bg) 88%, transparent);
-  backdrop-filter: saturate(1.4) blur(14px);
-  -webkit-backdrop-filter: saturate(1.4) blur(14px);
-  border-bottom-color: var(--line);
-  box-shadow: var(--shadow-1);
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
 }
 
-/* ---------- Tactile Pill Buttons ---------- */
+/* ---------- Disciplined Commercial Controls (8px Radius, Cobalt Primary) ---------- */
 .dh-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  min-height: 42px;
-  padding: 0 20px;
-  border-radius: var(--r-full);
+  gap: 7px;
+  min-height: 36px;
+  padding: 0 15px;
+  border-radius: var(--r-control);
   border: 1px solid transparent;
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 600;
-  line-height: 1;
+  line-height: 1.2;
   cursor: pointer;
-  transition: transform var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease),
-    border-color var(--dur-fast) var(--ease), box-shadow var(--dur) var(--ease), filter var(--dur) var(--ease);
+  transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), opacity var(--dur-fast) var(--ease);
 }
 .dh-btn:active {
-  transform: scale(0.975);
+  opacity: 0.88;
+}
+.dh-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
 }
 .dh-btn-accent {
-  background: var(--zone-deep);
-  color: var(--dio-white);
-  box-shadow: var(--shadow-2);
+  background: var(--action);
+  color: var(--on-action);
 }
-.dh-btn-accent:hover {
-  filter: brightness(1.06);
-  box-shadow: var(--shadow-3);
+.dh-btn-accent:hover:not(:disabled) {
+  background: var(--action-hover);
 }
 .dh-btn-secondary {
   background: var(--surface);
   color: var(--text);
   border-color: var(--line-mid);
 }
-.dh-btn-secondary:hover {
-  border-color: var(--line-strong);
+.dh-btn-secondary:hover:not(:disabled) {
+  border-color: var(--control-border);
   background: var(--bg-soft);
 }
 
-/* ---------- Architectural Branching Lines ---------- */
-.dh-arch {
-  position: relative;
-  width: 100%;
-  padding-top: 64px;
-}
-.dh-arch-lines {
-  --bar: 26px;
-  --col: calc((100% - 2 * 16px) / 6);
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 64px;
-  pointer-events: none;
-  z-index: 1;
-}
-.dh-arch-lines i {
-  position: absolute;
-  display: block;
-}
-.dh-arch-lines .stem {
-  left: 50%;
-  top: 0;
-  height: var(--bar);
-  border-left: 1.6px solid var(--line-strong);
-  opacity: 0.8;
-  transform: translateX(-0.8px);
-}
-.dh-arch-lines .trunk {
-  top: var(--bar);
-  left: var(--col);
-  right: var(--col);
-  border-top: 1.6px dashed var(--line-strong);
-  opacity: 0.65;
-}
-.dh-arch-lines .drop {
-  top: var(--bar);
-  bottom: 0;
-  border-left: 1.6px dashed var(--line-strong);
-  opacity: 0.65;
-  transform: translateX(-0.8px);
-}
-.dh-arch-lines .d1 { left: var(--col); }
-.dh-arch-lines .d2 { left: 50%; }
-.dh-arch-lines .d3 { left: calc(100% - var(--col)); }
-.dh-arch-lines .node {
-  left: 50%;
-  top: var(--bar);
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--text-muted);
-  transform: translate(-50%, -50%);
-}
-@media (max-width: 767px) {
-  .dh-arch { padding-top: 12px; }
-  .dh-arch-lines { display: none; }
-}
-
-/* ---------- Course Entry Cards ---------- */
+/* ---------- Clean Course Row / Card (No bouncy hover lift) ---------- */
 .dh-kcard {
   position: relative;
   display: flex;
   flex-direction: column;
-  padding: 22px 24px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-lg);
+  padding: 18px 20px;
+  border: 1px solid var(--divider);
+  border-radius: var(--r-card);
   background: var(--surface);
   color: var(--text);
-  box-shadow: var(--shadow-1);
-  transition: transform var(--dur-fast) var(--ease), box-shadow var(--dur) var(--ease), border-color var(--dur) var(--ease);
+  transition: border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
 }
 .dh-kcard:hover {
-  transform: translateY(-3px);
-  box-shadow: var(--shadow-2);
-  border-color: var(--zone-deep);
-}
-.dh-kcard:hover .dh-kgo {
-  background: var(--zone-deep);
-  color: var(--dio-white);
-  transform: translateX(3px);
+  border-color: var(--control-border);
+  background: var(--elevated);
 }
 .dh-kgo {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
-  border-radius: var(--r-full);
-  background: var(--zone-tint);
-  color: var(--zone-deep);
-  transition: background var(--dur) var(--ease), color var(--dur) var(--ease), transform var(--dur-fast) var(--ease);
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-control);
+  background: var(--bg-soft);
+  color: var(--text-secondary);
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+.dh-kcard:hover .dh-kgo {
+  background: var(--action-subtle);
+  color: var(--action);
 }
 
-/* ---------- Multi-color Dashed Divider ---------- */
+/* ---------- Subtle Editorial Divider ---------- */
 .dio-divider {
-  height: 2px;
+  height: 1px;
   width: 100%;
-  background-image: repeating-linear-gradient(
-    90deg,
-    var(--dio-mint) 0 18px,
-    transparent 18px 26px,
-    var(--dio-coral) 26px 44px,
-    transparent 44px 52px,
-    var(--dio-sky) 52px 70px,
-    transparent 70px 78px
-  );
-  opacity: 0.72;
-  border-radius: 2px;
+  background: var(--divider);
 }
 
-/* ---------- Entrance & Breathing Motion ---------- */
-@keyframes dh-rise {
-  from {
-    opacity: 0;
-    transform: translateY(10px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
+/* ---------- Calm Panel Entrance (Opacity only, no layout bounce) ---------- */
+@keyframes dh-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 .animate-rise {
-  animation: dh-rise var(--dur-slow) var(--ease) both;
+  animation: dh-fade var(--dur) var(--ease) both;
 }
 
-@keyframes dh-breathe {
-  0%, 100% { transform: scale(1); opacity: 0.9; }
-  50% { transform: scale(1.28); opacity: 0.45; }
-}
 .dot-breathe {
-  animation: dh-breathe 2.6s ease-in-out infinite;
+  opacity: 0.9;
+}
+
+/* ---------- Paragraph Jump Highlight Flash ---------- */
+@keyframes anchor-flash {
+  0% { background-color: var(--attention-bg); }
+  70% { background-color: var(--attention-bg); }
+  100% { background-color: transparent; }
+}
+.anchor-flash {
+  animation: anchor-flash 2.6s ease-out;
+  border-radius: 6px;
 }
 
 /* ---------- 3D Flashcard Flip ---------- */
@@ -437,9 +426,9 @@ html[data-motion="reduced"] * {
 .flip-card {
   position: relative;
   width: 100%;
-  min-height: 260px;
+  min-height: 250px;
   transform-style: preserve-3d;
-  transition: transform 420ms var(--ease);
+  transition: transform 280ms var(--ease);
 }
 .flip-card.is-flipped {
   transform: rotateY(180deg);
@@ -449,20 +438,20 @@ html[data-motion="reduced"] * {
   inset: 0;
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
-  border-radius: var(--r-lg);
+  border-radius: var(--r-card);
 }
 .flip-face-back {
   transform: rotateY(180deg);
 }
 
-/* ---------- A4 Editorial Print Stylesheet ---------- */
+/* ---------- A4 Editorial Print Stylesheet (Always Crisp Light Ink) ---------- */
 @media print {
   html, html.dim, body {
     background: #FFFFFF !important;
     color: #111111 !important;
     color-scheme: light !important;
   }
-  header, footer, .print\:hidden {
+  aside, header, footer, .print\:hidden {
     display: none !important;
   }
   main {
@@ -470,7 +459,7 @@ html[data-motion="reduced"] * {
     padding: 0 !important;
     margin: 0 !important;
   }
-  section {
+  section, table {
     break-inside: avoid;
     box-shadow: none !important;
   }

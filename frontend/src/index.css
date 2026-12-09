@@ -3,13 +3,14 @@
 @import "./styles/dio-tokens.css";
 @custom-variant dark (&:where(.dim, .dim *));
 
-body {
-  background-color: var(--bg);
+html, body {
+  background-color: var(--canvas);
   color: var(--text);
   font-family: var(--font-sans);
-  line-height: 1.6;
+  font-size: 14px;
+  line-height: 1.57;
   -webkit-font-smoothing: antialiased;
-  transition: background-color 220ms var(--ease), color 220ms var(--ease);
+  text-rendering: optimizeLegibility;
 }
 
 .tabular-nums {
@@ -17,5 +18,5 @@ body {
 }
 
 .katex {
-  font-size: 1.04em;
+  font-size: 1.03em;
 }

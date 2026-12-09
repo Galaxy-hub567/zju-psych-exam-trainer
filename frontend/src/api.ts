@@ -20,6 +20,7 @@ import type {
   SrsDueData,
   StarredItem,
   SubmitResult,
+  TranscriptNote,
   TranscriptSearchHit,
 } from './types';
 
@@ -212,12 +213,57 @@ export const api = {
     const qs = q.toString();
     return req<LectureTranscriptMeta[]>(`/api/transcripts${qs ? `?${qs}` : ''}`);
   },
-  getTranscript: (id: string) => req<LectureTranscriptDetail>(`/api/transcript?id=${encodeURIComponent(id)}`),
-  searchTranscripts: (query: string, course?: string) => {
+  getTranscript: (id: string, signal?: AbortSignal) =>
+    req<LectureTranscriptDetail>(`/api/transcript?id=${encodeURIComponent(id)}`, { signal }),
+  searchTranscripts: (query: string, course?: string, signal?: AbortSignal) => {
     const q = new URLSearchParams({ q: query });
     if (course) q.set('course', course);
-    return req<{ query: string; hits: TranscriptSearchHit[]; total_lectures: number }>(`/api/transcripts/search?${q.toString()}`);
+    return req<{ query: string; hits: TranscriptSearchHit[]; total_lectures: number }>(
+      `/api/transcripts/search?${q.toString()}`,
+      { signal }
+    );
   },
+  getNotes: (params?: { transcript_id?: string; course?: string }) => {
+    const q = new URLSearchParams();
+    if (params?.transcript_id) q.set('transcript_id', params.transcript_id);
+    if (params?.course) q.set('course', params.course);
+    const qs = q.toString();
+    return req<TranscriptNote[]>(`/api/notes${qs ? `?${qs}` : ''}`);
+  },
+  createNote: (payload: {
+    course: string;
+    transcript_id: string;
+    block_id?: string;
+    section_heading?: string;
+    timestamp?: string;
+    quote_text: string;
+    note_text?: string;
+    color?: string;
+    client_req_id?: string;
+  }) =>
+    req<{ ok: boolean; note: TranscriptNote; deduped?: boolean }>('/api/notes/create', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteNote: (id: string) =>
+    req<{ ok: boolean }>('/api/notes/delete', {
+      method: 'POST',
+      body: JSON.stringify({ id }),
+    }),
+  noteToCard: (payload: {
+    course: string;
+    topic?: string;
+    front: string;
+    back: string;
+    en?: string;
+    exam_trap?: string;
+    source_ref?: string;
+    note_id?: string;
+  }) =>
+    req<{ ok: boolean; card_id: string; term: GlossaryTerm }>('/api/notes/to-card', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   createTranscript: (payload: {
     course: string;
     title: string;
@@ -277,7 +323,7 @@ export const api = {
   },
   aiChatStream: async (
     payload: { message: string; context?: string; model?: string; provider?: AiProvider; previous_interaction_id?: string },
-    callbacks?: { onStatus?: (msg: string) => void; onReasoning?: (txt: string) => void }
+    callbacks?: { onStatus?: (msg: string) => void; onReasoning?: (txt: string) => void; signal?: AbortSignal }
   ): Promise<{
     reply: string;
     interaction_id: string;
@@ -291,6 +337,7 @@ export const api = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...aiHeaders(payload.provider) },
       body: JSON.stringify({ provider: prefs.provider, model: getPreferredModel(prefs), ...payload }),
+      signal: callbacks?.signal,
     });
     const ct = res.headers.get('content-type') || '';
     if (!res.ok) {

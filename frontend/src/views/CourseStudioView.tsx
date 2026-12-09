@@ -82,6 +82,9 @@ export const CourseStudioView: React.FC<CourseStudioViewProps> = ({
   const [examTemplate, setExamTemplate] = useState('');
   const [uploadedSlideIds, setUploadedSlideIds] = useState<string[]>([]);
   const [ingesting, setIngesting] = useState(false);
+  const [batchQueue, setBatchQueue] = useState<
+    { id: string; file: File; kind: '课件' | '讲义转录'; status: 'pending' | 'running' | 'done' | 'error'; detail: string }[]
+  >([]);
 
   // Video filter
   const [videoCourse, setVideoCourse] = useState<string>(courses[0]?.name || '认知心理学');
@@ -210,6 +213,71 @@ export const CourseStudioView: React.FC<CourseStudioViewProps> = ({
     } finally {
       setBusy(false);
     }
+  };
+
+  const runBatchItem = async (item: { id: string; file: File; kind: '课件' | '讲义转录' }) => {
+    setBatchQueue((q) => q.map((x) => (x.id === item.id ? { ...x, status: 'running', detail: '解析写入中…' } : x)));
+    try {
+      const f = item.file;
+      const cleanName = f.name.replace(/\.(pdf|pptx|docx|md|markdown|txt|srt|vtt)$/i, '');
+      if (item.kind === '讲义转录') {
+        const txt = await f.text();
+        const res = await api.createTranscript({
+          course: targetCourse,
+          title: cleanName,
+          topic: lessonTopic.trim() || cleanName,
+          content_md: txt,
+          source_file: f.name,
+        });
+        setBatchQueue((q) =>
+          q.map((x) => (x.id === item.id ? { ...x, status: 'done', detail: `已入库精校讲义（${res.headings_count} 小节）` } : x))
+        );
+      } else {
+        const b64 = await fileToBase64(f);
+        const res = await api.ingestStudioFile({
+          mode: 'lecture',
+          course: targetCourse,
+          topic: cleanName,
+          filename: f.name,
+          content_b64: b64,
+          auto_create_lesson: true,
+        });
+        setBatchQueue((q) =>
+          q.map((x) =>
+            x.id === item.id
+              ? { ...x, status: 'done', detail: `已生成微课 + ${res.image_count || 0} 页课件图` }
+              : x
+          )
+        );
+      }
+      return true;
+    } catch (err: any) {
+      setBatchQueue((q) =>
+        q.map((x) => (x.id === item.id ? { ...x, status: 'error', detail: err.message || '解析失败' } : x))
+      );
+      return false;
+    }
+  };
+
+  const handleBatchCourseImport = async (files: FileList | null) => {
+    if (!files || files.length === 0 || !targetCourse) return;
+    const items = Array.from(files).map((file, idx) => {
+      const low = file.name.toLowerCase();
+      const kind: '课件' | '讲义转录' =
+        low.endsWith('.md') || low.endsWith('.markdown') || low.endsWith('.txt') || low.endsWith('.srt') || low.endsWith('.vtt')
+          ? '讲义转录'
+          : '课件';
+      return { id: `b-${Date.now()}-${idx}`, file, kind, status: 'pending' as const, detail: '排队等待解析' };
+    });
+    setBatchQueue(items);
+    setIngesting(true);
+    let okCount = 0;
+    for (const it of items) {
+      if (await runBatchItem(it)) okCount++;
+    }
+    setIngesting(false);
+    toast(`批量导入完成：${okCount} / ${items.length} 份资料已可读（单文件失败不影响其余文件）`, okCount === items.length ? 'ok' : 'warn');
+    if (okCount > 0) onRefreshAll();
   };
 
   const handleIngestLectureFile = async (file: File, autoCreateLesson: boolean) => {
@@ -619,57 +687,99 @@ export const CourseStudioView: React.FC<CourseStudioViewProps> = ({
             </label>
           </div>
 
-          {/* Native PDF / PPTX / DOCX Drop & Parse Bar */}
+          {/* Batch Multi-File Course Dropzone (PPTX / PDF / DOCX / MD / TXT / SRT / VTT) */}
           <div
-            className="p-4 rounded-2xl border border-dashed flex flex-wrap items-center justify-between gap-3"
-            style={{ background: 'var(--dio-mint-tint)', borderColor: 'var(--dio-mint-deep)' }}
+            className="p-4 rounded-[10px] border border-dashed space-y-3"
+            style={{ background: 'var(--bg-soft)', borderColor: 'var(--control-border)' }}
           >
-            <div className="space-y-0.5">
-              <div className="font-bold text-xs flex items-center gap-1.5" style={{ color: 'var(--dio-mint-deep)' }}>
-                <FileUp className="w-4 h-4" />
-                <span>
-                  直接导入本地课件文件（{runtime?.capabilities?.pdf ? 'PDF / PPTX / DOCX / TXT 全支持' : 'TXT / MD，桌面版支持 PDF/PPTX/DOCX'}）
-                </span>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <div className="font-bold text-xs flex items-center gap-1.5 text-[var(--text)]">
+                  <FileUp className="w-4 h-4" style={{ color: 'var(--action)' }} />
+                  <span>
+                    一键批量导入整门课资料（{runtime?.capabilities?.pdf ? 'PDF / PPTX / DOCX / MD / TXT / SRT / VTT 全支持' : 'MD / TXT / SRT / VTT，桌面版全格式支持'}）
+                  </span>
+                </div>
+                <div className="text-[11.5px] text-[var(--text-secondary)]">
+                  可一次多选几十个文件：自动区分「课件 PPT/PDF（建微课+课件图）」与「课堂讲义/转录（入库精校原文）」，单文件失败支持单行重试。
+                  {uploadedSlideIds.length > 0 && (
+                    <strong className="ml-1.5" style={{ color: 'var(--action)' }}>
+                      （已绑定 {uploadedSlideIds.length} 张高清课件图）
+                    </strong>
+                  )}
+                </div>
               </div>
-              <div className="text-[11px] text-[var(--text-secondary)]">
-                自动提取讲义文字并渲染高清课件页图，可直接纯离线一键生成微课，或交给下方 AI 深度提炼。
-                {uploadedSlideIds.length > 0 && (
-                  <strong className="ml-1.5" style={{ color: 'var(--dio-mint-deep)' }}>
-                    （已绑定 {uploadedSlideIds.length} 张高清课件图）
-                  </strong>
-                )}
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="dh-btn dh-btn-accent !min-h-[34px] !px-3.5 !text-xs cursor-pointer">
+                  {ingesting ? '批量解析中...' : '多选整门课文件 → 一键建课'}
+                  <input
+                    type="file"
+                    multiple
+                    disabled={ingesting}
+                    accept=".pdf,.pptx,.docx,.txt,.md,.markdown,.srt,.vtt"
+                    onChange={(e) => {
+                      handleBatchCourseImport(e.target.files);
+                      e.target.value = '';
+                    }}
+                    className="hidden"
+                  />
+                </label>
+                <label className="dh-btn dh-btn-secondary !min-h-[34px] !px-3.5 !text-xs cursor-pointer">
+                  提取单文件文字给 AI 提炼
+                  <input
+                    type="file"
+                    disabled={ingesting}
+                    accept=".pdf,.pptx,.docx,.txt,.md"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) handleIngestLectureFile(f, false);
+                      e.target.value = '';
+                    }}
+                    className="hidden"
+                  />
+                </label>
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <label className="dh-btn !min-h-[34px] !px-3.5 !text-xs cursor-pointer" style={{ background: 'var(--dio-mint-deep)', color: 'var(--dio-white)' }}>
-                {ingesting ? '解析中...' : '选课件 → 离线一键建微课'}
-                <input
-                  type="file"
-                  disabled={ingesting}
-                  accept=".pdf,.pptx,.docx,.txt,.md"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) handleIngestLectureFile(f, true);
-                    e.target.value = '';
-                  }}
-                  className="hidden"
-                />
-              </label>
-              <label className="dh-btn dh-btn-secondary !min-h-[34px] !px-3.5 !text-xs cursor-pointer">
-                提取文字给 AI 提炼
-                <input
-                  type="file"
-                  disabled={ingesting}
-                  accept=".pdf,.pptx,.docx,.txt,.md"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) handleIngestLectureFile(f, false);
-                    e.target.value = '';
-                  }}
-                  className="hidden"
-                />
-              </label>
-            </div>
+
+            {batchQueue.length > 0 && (
+              <div className="rounded-[8px] border border-[var(--divider)] bg-[var(--surface)] divide-y divide-[var(--divider)] text-xs max-h-56 overflow-y-auto">
+                {batchQueue.map((item) => (
+                  <div key={item.id} className="px-3 py-2 flex items-center justify-between gap-2">
+                    <div className="min-w-0 flex items-center gap-2">
+                      <span className="px-1.5 py-0.5 rounded bg-[var(--bg-soft)] border border-[var(--divider)] text-[10.5px] shrink-0">
+                        {item.kind}
+                      </span>
+                      <span className="font-medium text-[var(--text)] truncate">{item.file.name}</span>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span
+                        className="text-[11px]"
+                        style={{
+                          color:
+                            item.status === 'done'
+                              ? 'var(--success)'
+                              : item.status === 'error'
+                              ? 'var(--error)'
+                              : 'var(--text-muted)',
+                        }}
+                      >
+                        {item.detail}
+                      </span>
+                      {item.status === 'error' && (
+                        <button
+                          type="button"
+                          onClick={() => runBatchItem(item)}
+                          className="px-2 py-0.5 rounded border border-[var(--divider)] text-[11px] font-semibold cursor-pointer"
+                          style={{ color: 'var(--action)' }}
+                        >
+                          重试
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           {lessonMode === 'ai' ? (

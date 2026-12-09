@@ -320,8 +320,36 @@ export interface TranscriptSearchHit {
   kind: string;
   title: string;
   topic: string;
+  section_id?: string;
   section_heading: string;
   timestamp: string;
   snippet: string;
   match_count: number;
 }
+
+export interface TranscriptNote {
+  id: string;
+  course: CourseName;
+  transcript_id: string;
+  block_id: string;
+  section_heading: string;
+  timestamp: string;
+  quote_text: string;
+  note_text: string;
+  color: string;
+  card_id: string;
+  created_at: string;
+}
+
+export interface LastStudyPosition {
+  course: CourseName;
+  topic: string;
+  kind: 'lesson' | 'transcript' | 'practice' | 'exam';
+  transcriptId?: string;
+  transcriptTitle?: string;
+  sectionId?: string;
+  sectionHeading?: string;
+  updatedAt: string;
+}
+
+export type ThemeMode = 'system' | 'light' | 'dark';

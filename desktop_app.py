@@ -8,6 +8,7 @@ instant offline startup, and native PDF / PPTX / DOCX course ingestion.
 from __future__ import annotations
 
 import ctypes
+import json
 import os
 import sys
 import threading
@@ -136,19 +137,56 @@ def main() -> None:
     icon_path = backend.BASE_DIR / "assets" / "icon.ico"
     bridge = DesktopBridge(data_dir)
     log_file = data_dir / "desktop.log"
+    win_state_file = data_dir / "window_state.json"
     gui_verify = "--gui-verify" in sys.argv
+
+    # Restore saved window bounds safely clamped to primary monitor bounds
+    win_w, win_h = 1380, 860
+    win_x: int | None = None
+    win_y: int | None = None
+    if not gui_verify and win_state_file.exists():
+        try:
+            st = json.loads(win_state_file.read_text(encoding="utf-8"))
+            win_w = max(960, min(2560, int(st.get("width", 1380))))
+            win_h = max(640, min(1440, int(st.get("height", 860))))
+            sx, sy = int(st.get("x", -1)), int(st.get("y", -1))
+            if 0 <= sx <= 2200 and 0 <= sy <= 1200:
+                win_x, win_y = sx, sy
+        except Exception:
+            pass
 
     window = webview.create_window(
         title="UniSprint Studio · 大学专业课速通工作台",
         url=base_url,
-        width=1380,
-        height=860,
-        min_size=(1024, 680),
+        width=win_w,
+        height=win_h,
+        x=win_x,
+        y=win_y,
+        min_size=(960, 640),
         resizable=True,
-        background_color="#FBFAF8",
+        background_color="#F5F3EE",
         text_select=True,
         js_api=bridge,
     )
+
+    def _save_window_state() -> None:
+        if gui_verify:
+            return
+        try:
+            payload = {
+                "width": int(window.width or 1380),
+                "height": int(window.height or 860),
+                "x": int(window.x or 0),
+                "y": int(window.y or 0),
+            }
+            win_state_file.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        except Exception:
+            pass
+
+    try:
+        window.events.closing += _save_window_state
+    except Exception:
+        pass
 
     def _on_verify() -> None:
         # Wait for WebView2 DOM + React hydration to settle, then evaluate live DOM
@@ -156,7 +194,7 @@ def main() -> None:
         try:
             title = window.evaluate_js("document.title")
             body_has_studio = window.evaluate_js(
-                "document.body && document.body.innerText.includes('桌面独立版') && document.body.innerText.includes('三门心理学')"
+                "document.body && document.body.innerText.includes('今天') && document.body.innerText.includes('学习') && document.body.innerText.includes('练习') && document.body.innerText.includes('考试')"
             )
             rt_json = window.evaluate_js(
                 "(() => { const x = new XMLHttpRequest(); x.open('GET', '/api/runtime', false); x.send(); return x.responseText; })()"

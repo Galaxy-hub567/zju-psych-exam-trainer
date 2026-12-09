@@ -316,6 +316,21 @@ class TrainerDB:
                     created_at TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_transcripts_course ON lecture_transcripts(course, lecture_no);
+                CREATE TABLE IF NOT EXISTS transcript_notes (
+                    id TEXT PRIMARY KEY,
+                    client_req_id TEXT UNIQUE,
+                    course TEXT NOT NULL,
+                    transcript_id TEXT NOT NULL,
+                    block_id TEXT NOT NULL DEFAULT '',
+                    section_heading TEXT NOT NULL DEFAULT '',
+                    timestamp TEXT NOT NULL DEFAULT '',
+                    quote_text TEXT NOT NULL,
+                    note_text TEXT NOT NULL DEFAULT '',
+                    color TEXT NOT NULL DEFAULT 'amber',
+                    card_id TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_notes_transcript ON transcript_notes(transcript_id);
                 """
             )
             # Safe migration for pre-existing DBs without blocks_json / images_json
@@ -1143,17 +1158,19 @@ class TrainerDB:
                 return 404, {"error": f"课程「{course}」不存在"}
             mls = [json.loads(r["payload_json"]) for r in c.execute("SELECT payload_json FROM micro_lessons WHERE course=?", (course,)).fetchall()]
             gls = [json.loads(r["payload_json"]) for r in c.execute("SELECT payload_json FROM glossary WHERE course=?", (course,)).fetchall()]
-            qs = [json.loads(r["payload_json"]) for r in c.execute("SELECT payload_json FROM questions WHERE course=?", (course,)).fetchall()]
+            qs = [json.loads(r["payload_json"]) for r in c.execute("SELECT payload_json FROM questions WHERE course=? AND blind_test=0", (course,)).fetchall()]
             vids = [dict(r) for r in c.execute("SELECT * FROM course_videos WHERE course=?", (course,)).fetchall()]
             pex = [dict(r) for r in c.execute("SELECT * FROM custom_past_exams WHERE course=?", (course,)).fetchall()]
+            trs = [dict(r) for r in c.execute("SELECT * FROM lecture_transcripts WHERE course=?", (course,)).fetchall()]
         return 200, {
-            "pack_version": 1,
+            "pack_version": 2,
             "course": dict(crow),
             "micro_lessons": mls,
             "glossary": gls,
             "questions": qs,
             "videos": vids,
             "past_exams": pex,
+            "transcripts": trs,
         }
 
     def import_course_pack(self, body: dict) -> tuple[int, dict]:
@@ -1218,12 +1235,52 @@ class TrainerDB:
             pe_n = 0
             for pe in body.get("past_exams") or []:
                 c.execute(
-                    """INSERT OR REPLACE INTO custom_past_exams (id, course, year_label, title, structure_summary, content, created_at)
-                       VALUES (?, ?, ?, ?, ?, ?, ?)""",
-                    (pe.get("id") or f"pe-{secrets.token_hex(4)}", cname, pe.get("year_label", "自定义历年卷"), pe["title"], pe.get("structure_summary", ""), pe.get("content", ""), now),
+                    """INSERT OR REPLACE INTO custom_past_exams (id, course, year_label, title, structure_summary, content, blocks_json, images_json, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        pe.get("id") or f"pe-{secrets.token_hex(4)}",
+                        cname,
+                        pe.get("year_label", "自定义历年卷"),
+                        pe["title"],
+                        pe.get("structure_summary", ""),
+                        pe.get("content", ""),
+                        pe.get("blocks_json") or "[]",
+                        pe.get("images_json") or "[]",
+                        now,
+                    ),
                 )
                 pe_n += 1
-        return 200, {"ok": True, "course": cname, "micro_lessons": ml_n, "glossary": gl_n, "questions": q_n, "videos": v_n, "past_exams": pe_n}
+            tr_n = 0
+            for tr in body.get("transcripts") or []:
+                if not tr.get("content_md"):
+                    continue
+                c.execute(
+                    """INSERT OR REPLACE INTO lecture_transcripts
+                       (id, course, lecture_no, date_label, period_label, teacher, kind, title, topic, topics_json,
+                        summary, headings_json, char_count, read_minutes, source_file, content_md, is_custom, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)""",
+                    (
+                        tr.get("id") or f"tr-{secrets.token_hex(4)}",
+                        cname,
+                        int(tr.get("lecture_no") or (tr_n + 1)),
+                        tr.get("date_label", ""),
+                        tr.get("period_label", ""),
+                        tr.get("teacher", ""),
+                        tr.get("kind", "理论课"),
+                        tr.get("title", f"第 {tr_n + 1} 讲"),
+                        tr.get("topic", ""),
+                        tr.get("topics_json") if isinstance(tr.get("topics_json"), str) else json.dumps(tr.get("topics") or [], ensure_ascii=False),
+                        tr.get("summary", ""),
+                        tr.get("headings_json") if isinstance(tr.get("headings_json"), str) else json.dumps(tr.get("headings") or [], ensure_ascii=False),
+                        int(tr.get("char_count") or len(tr.get("content_md", ""))),
+                        int(tr.get("read_minutes") or 10),
+                        tr.get("source_file", ""),
+                        tr["content_md"],
+                        now,
+                    ),
+                )
+                tr_n += 1
+        return 200, {"ok": True, "course": cname, "micro_lessons": ml_n, "glossary": gl_n, "questions": q_n, "videos": v_n, "past_exams": pe_n, "transcripts": tr_n}
 
 
 class TrainerHandler(BaseHTTPRequestHandler):
@@ -1569,11 +1626,18 @@ class TrainerHandler(BaseHTTPRequestHandler):
                 if cnt == 0:
                     continue
                 pos = low.find(q_low)
-                # Find nearest preceding heading & timestamp
+                # Find nearest preceding heading (matching TranscriptsView sec-N index) & timestamp
                 before = md[:pos]
                 sec_heading = ""
-                for m_h in re.finditer(r"^#{2,3}\s+(.+)$", before, flags=re.M):
-                    sec_heading = m_h.group(1).strip()
+                sec_id = ""
+                h_idx = 0
+                for m_h in re.finditer(r"^(#{2,3})\s+(.+)$", before, flags=re.M):
+                    htxt = m_h.group(2).strip()
+                    if htxt == "课程元信息":
+                        continue
+                    sec_heading = htxt
+                    sec_id = f"sec-{h_idx}"
+                    h_idx += 1
                 ts_matches = re.findall(r"\[(\d{2}:\d{2}:\d{2})\]", before[-500:])
                 ts = ts_matches[-1] if ts_matches else ""
                 s_start = max(0, pos - 70)
@@ -1592,6 +1656,7 @@ class TrainerHandler(BaseHTTPRequestHandler):
                     "kind": r["kind"],
                     "title": r["title"],
                     "topic": r["topic"],
+                    "section_id": sec_id,
                     "section_heading": sec_heading,
                     "timestamp": ts,
                     "snippet": snippet,
@@ -1599,6 +1664,22 @@ class TrainerHandler(BaseHTTPRequestHandler):
                 })
             hits.sort(key=lambda x: (-x["match_count"], x["course"], x["lecture_no"]))
             return self._send_json(200, {"query": q_str, "hits": hits[:40], "total_lectures": len(hits)})
+
+        if path == "/api/notes":
+            tid = (qs.get("transcript_id") or [""])[0].strip()
+            course = (qs.get("course") or [""])[0].strip()
+            with db.conn() as c:
+                if tid:
+                    rows = c.execute(
+                        "SELECT * FROM transcript_notes WHERE transcript_id=? ORDER BY created_at DESC", (tid,)
+                    ).fetchall()
+                elif course:
+                    rows = c.execute(
+                        "SELECT * FROM transcript_notes WHERE course=? ORDER BY created_at DESC", (course,)
+                    ).fetchall()
+                else:
+                    rows = c.execute("SELECT * FROM transcript_notes ORDER BY created_at DESC LIMIT 200").fetchall()
+            return self._send_json(200, [dict(r) for r in rows])
 
         if path == "/api/next-question":
             course = (qs.get("course") or [""])[0]
@@ -1644,8 +1725,8 @@ class TrainerHandler(BaseHTTPRequestHandler):
                 for r in c.execute("SELECT id, payload_json FROM questions WHERE course=?", (course,)).fetchall():
                     q_map[r["id"]] = strip_secrets(json.loads(r["payload_json"]))
             if not paper:
-                # Auto-assemble a dynamic mock exam paper for custom / next-semester courses
-                pool = [q for q in q_map.values() if (q.get("blind_test") if kind == "blind" else True)]
+                # Auto-assemble a dynamic mock exam paper for custom / next-semester courses (strict blind-test isolation!)
+                pool = [q for q in q_map.values() if (bool(q.get("blind_test")) if kind == "blind" else not bool(q.get("blind_test")))]
                 if not pool:
                     return self._send_json(
                         404,
@@ -2415,6 +2496,87 @@ class TrainerHandler(BaseHTTPRequestHandler):
             with db.conn() as c:
                 c.execute("DELETE FROM lecture_transcripts WHERE id=? AND is_custom=1", (tid,))
             return self._send_json(200, {"ok": True})
+
+        if path == "/api/notes/create":
+            course = str(body.get("course") or "").strip()
+            tid = str(body.get("transcript_id") or "").strip()
+            quote_text = str(body.get("quote_text") or "").strip()
+            if not course or not tid or not quote_text:
+                return self._send_json(400, {"error": "缺少课程、讲义 ID 或摘录原文"})
+            client_req_id = str(body.get("client_req_id") or "").strip() or None
+            now = now_iso()
+            with db.conn() as c:
+                if client_req_id:
+                    dup = c.execute("SELECT * FROM transcript_notes WHERE client_req_id=?", (client_req_id,)).fetchone()
+                    if dup:
+                        return self._send_json(200, {"ok": True, "note": dict(dup), "deduped": True})
+                nid = f"note-{secrets.token_hex(4)}"
+                row_vals = (
+                    nid, client_req_id, course, tid,
+                    str(body.get("block_id") or "").strip(),
+                    str(body.get("section_heading") or "").strip(),
+                    str(body.get("timestamp") or "").strip(),
+                    quote_text[:1200],
+                    str(body.get("note_text") or "").strip()[:1200],
+                    str(body.get("color") or "amber").strip(),
+                    "",
+                    now,
+                )
+                c.execute(
+                    """INSERT INTO transcript_notes
+                       (id, client_req_id, course, transcript_id, block_id, section_heading, timestamp, quote_text, note_text, color, card_id, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    row_vals,
+                )
+                created = dict(c.execute("SELECT * FROM transcript_notes WHERE id=?", (nid,)).fetchone())
+            return self._send_json(200, {"ok": True, "note": created})
+
+        if path == "/api/notes/delete":
+            nid = str(body.get("id") or "").strip()
+            if not nid:
+                return self._send_json(400, {"error": "缺少笔记 ID"})
+            with db.conn() as c:
+                c.execute("DELETE FROM transcript_notes WHERE id=?", (nid,))
+            return self._send_json(200, {"ok": True})
+
+        if path == "/api/notes/to-card":
+            course = str(body.get("course") or "").strip()
+            topic = str(body.get("topic") or "课堂摘录").strip()
+            front = str(body.get("front") or "").strip()
+            back = str(body.get("back") or "").strip()
+            en_term = str(body.get("en") or "").strip()
+            trap = str(body.get("exam_trap") or "").strip()
+            source_ref = str(body.get("source_ref") or "课堂精校讲义摘录").strip()
+            note_id = str(body.get("note_id") or "").strip()
+            if not course or not front or not back:
+                return self._send_json(400, {"error": "请填写卡片正面问题/概念与背面解答"})
+            gid = f"gl-note-{secrets.token_hex(4)}"
+            gobj = {
+                "id": gid,
+                "course": course,
+                "topic": topic,
+                "zh": front[:120],
+                "en": en_term or source_ref,
+                "abbr": "",
+                "plain_def": back[:800],
+                "exam_trap": trap,
+                "example": f"出处：{source_ref}",
+            }
+            now = now_iso()
+            with db.conn() as c:
+                c.execute(
+                    "INSERT INTO glossary (id, course, topic, zh, en, abbr, payload_json, mastery_state) VALUES (?, ?, ?, ?, ?, ?, ?, 'learning')",
+                    (gid, course, topic, gobj["zh"], gobj["en"], "", json.dumps(gobj, ensure_ascii=False)),
+                )
+                c.execute(
+                    """INSERT OR REPLACE INTO srs_cards
+                       (item_type, item_id, ease, interval_days, reps, due_at, last_rating, updated_at)
+                       VALUES ('glossary', ?, 2.5, 0, 0, ?, 2, ?)""",
+                    (gid, today_iso(), now),
+                )
+                if note_id:
+                    c.execute("UPDATE transcript_notes SET card_id=? WHERE id=?", (gid, note_id))
+            return self._send_json(200, {"ok": True, "card_id": gid, "term": gobj})
 
         return self._send_json(404, {"error": "Unknown API endpoint"})
 

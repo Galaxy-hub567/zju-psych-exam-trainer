@@ -707,6 +707,120 @@ class TrainerBackendTest(unittest.TestCase):
         sc, _ = self._req("POST", "/api/transcripts/delete", {"id": cr["id"]})
         self.assertEqual(sc, 200)
 
+    def test_16_notes_cards_and_blind_isolation(self) -> None:
+        # 1. Transcript highlight note CRUD with client_req_id idempotency
+        req_id = "req-note-dedup-001"
+        sc1, n1 = self._req("POST", "/api/notes/create", {
+            "client_req_id": req_id,
+            "course": "认知心理学",
+            "transcript_id": "cog-tr-01",
+            "block_id": "sec-1",
+            "section_heading": "认知革命",
+            "timestamp": "00:12:30",
+            "quote_text": "大脑是一个积极主动的信息加工系统。",
+            "note_text": "高频简答开篇第一句",
+            "color": "amber",
+        })
+        self.assertEqual(sc1, 200)
+        self.assertTrue(n1["ok"])
+        nid = n1["note"]["id"]
+
+        sc2, n2 = self._req("POST", "/api/notes/create", {
+            "client_req_id": req_id,
+            "course": "认知心理学",
+            "transcript_id": "cog-tr-01",
+            "quote_text": "重复请求不应新建记录",
+        })
+        self.assertEqual(sc2, 200)
+        self.assertTrue(n2.get("deduped"))
+        self.assertEqual(n2["note"]["id"], nid)
+
+        sc_list, notes = self._req("GET", "/api/notes?transcript_id=cog-tr-01")
+        self.assertEqual(sc_list, 200)
+        self.assertEqual(len([x for x in notes if x["id"] == nid]), 1)
+
+        # 2. Excerpt -> SRS Flashcard conversion persists in glossary + due SRS queue & links back to note
+        sc_card, card = self._req("POST", "/api/notes/to-card", {
+            "course": "认知心理学",
+            "topic": "绪论与研究方法",
+            "front": "信息加工观的核心命题",
+            "back": "大脑是主动编码、存储与提取表征的信息加工系统。",
+            "en": "Information Processing Approach",
+            "source_ref": "认知心理学 · 第 01 讲 [00:12:30]",
+            "note_id": nid,
+        })
+        self.assertEqual(sc_card, 200)
+        self.assertTrue(card["ok"])
+        card_id = card["card_id"]
+        _, due = self._req("GET", "/api/srs/due")
+        self.assertTrue(any(g["id"] == card_id for g in due["due_glossary"]))
+        _, notes_after = self._req("GET", "/api/notes?transcript_id=cog-tr-01")
+        linked = next(x for x in notes_after if x["id"] == nid)
+        self.assertEqual(linked["card_id"], card_id)
+
+        sc_del, _ = self._req("POST", "/api/notes/delete", {"id": nid})
+        self.assertEqual(sc_del, 200)
+
+        # 3. Transcript search returns exact section_id anchor
+        sc_s, sres = self._req("GET", "/api/transcripts/search?q=%E4%B8%89%E5%B1%B1")
+        self.assertEqual(sc_s, 200)
+        self.assertGreaterEqual(len(sres["hits"]), 1)
+        self.assertIn("section_id", sres["hits"][0])
+
+        # 4. Blind-test isolation in dynamic exam paper & Course Pack v2 export/import
+        sc_c, _ = self._req("POST", "/api/courses/create", {"name": "盲测隔离测试课", "semester": "2026 测试"})
+        self.assertEqual(sc_c, 200)
+        with self.srv.db.conn() as c:
+            q_norm = {
+                "id": "q-iso-norm", "course": "盲测隔离测试课", "topic": "总览",
+                "type": "choice", "difficulty": "basic", "blind_test": False,
+                "prompt": "普通题", "options": ["A", "B", "C", "D"], "answer_index": 0, "explanation": "ok",
+            }
+            q_blind = {
+                "id": "q-iso-blind", "course": "盲测隔离测试课", "topic": "总览",
+                "type": "choice", "difficulty": "exam", "blind_test": True,
+                "prompt": "严格盲测题", "options": ["A", "B", "C", "D"], "answer_index": 1, "explanation": "secret",
+            }
+            for qobj in (q_norm, q_blind):
+                c.execute(
+                    """INSERT INTO questions (id, course, topic, type, difficulty, blind_test, payload_json, content_hash, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (qobj["id"], qobj["course"], qobj["topic"], qobj["type"], qobj["difficulty"],
+                     1 if qobj["blind_test"] else 0, json.dumps(qobj, ensure_ascii=False),
+                     trainer_app.canonical_hash(qobj), trainer_app.now_iso()),
+                )
+        sc_tr, _ = self._req("POST", "/api/transcripts/create", {
+            "course": "盲测隔离测试课",
+            "title": "第 1 讲 导论",
+            "topic": "总览",
+            "content_md": "## 一、导论\n\n[00:01:00] 课程包导出讲义测试。",
+        })
+        self.assertEqual(sc_tr, 200)
+
+        sc_p, paper_past = self._req("GET", "/api/exam-paper?course=" + urllib.parse.quote("盲测隔离测试课") + "&kind=past")
+        self.assertEqual(sc_p, 200)
+        past_qs = [q for sec in paper_past["sections"] for q in sec["questions"]]
+        self.assertFalse(any(q["id"] == "q-iso-blind" for q in past_qs))
+        self.assertTrue(any(q["id"] == "q-iso-norm" for q in past_qs))
+
+        sc_pb, paper_blind = self._req("GET", "/api/exam-paper?course=" + urllib.parse.quote("盲测隔离测试课") + "&kind=blind")
+        self.assertEqual(sc_pb, 200)
+        blind_qs = [q for sec in paper_blind["sections"] for q in sec["questions"]]
+        self.assertTrue(any(q["id"] == "q-iso-blind" for q in blind_qs))
+        self.assertFalse(any(q["id"] == "q-iso-norm" for q in blind_qs))
+
+        sc_pk, pack = self._req("GET", "/api/courses/export-pack?course=" + urllib.parse.quote("盲测隔离测试课"))
+        self.assertEqual(sc_pk, 200)
+        self.assertEqual(pack.get("pack_version"), 2)
+        self.assertFalse(any(q["id"] == "q-iso-blind" for q in pack["questions"]))
+        self.assertEqual(len(pack.get("transcripts") or []), 1)
+
+        sc_dc, _ = self._req("POST", "/api/courses/delete", {"name": "盲测隔离测试课"})
+        self.assertEqual(sc_dc, 200)
+        sc_ip, imp = self._req("POST", "/api/courses/import-pack", pack)
+        self.assertEqual(sc_ip, 200)
+        self.assertEqual(imp["transcripts"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -47,24 +47,49 @@ export const ExamView: React.FC<ExamViewProps> = ({
   const [answers, setAnswers] = useState<Record<string, string | number>>({});
   const [secondsLeft, setSecondsLeft] = useState(0);
   const [timerRunning, setTimerRunning] = useState(false);
+  const [restoredDraftInfo, setRestoredDraftInfo] = useState<string>('');
+  const [draftSavedAt, setDraftSavedAt] = useState<string>('');
 
   const [submitting, setSubmitting] = useState(false);
   const [examResults, setExamResults] = useState<any[] | null>(null);
   const [selfChecks, setSelfChecks] = useState<Record<string, number[]>>({});
   const [selfGradedMap, setSelfGradedMap] = useState<Record<string, { score: number; max_score: number; is_correct: boolean }>>({});
 
-  const loadPaper = async (targetCourse: CourseName, targetKind: 'past' | 'blind') => {
+  const draftKey = (c: CourseName, k: 'past' | 'blind') => `psystudio.exam_draft:${c}:${k}`;
+
+  const loadPaper = async (targetCourse: CourseName, targetKind: 'past' | 'blind', forceReset = false) => {
     setLoading(true);
     setError(null);
     setExamResults(null);
-    setAnswers({});
     setSelfChecks({});
     setSelfGradedMap({});
+    setRestoredDraftInfo('');
+    if (forceReset) {
+      try { localStorage.removeItem(draftKey(targetCourse, targetKind)); } catch {}
+    }
     try {
       const data = await api.getExamPaper(targetCourse, targetKind);
       setPaper(data);
-      setSecondsLeft((data.duration_minutes || 90) * 60);
-      setTimerRunning(true);
+      const defaultSec = (data.duration_minutes || 90) * 60;
+      let restoredAns: Record<string, string | number> = {};
+      let restoredSec = defaultSec;
+      if (!forceReset) {
+        try {
+          const raw = localStorage.getItem(draftKey(targetCourse, targetKind));
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed && parsed.paperId === data.id && parsed.answers && Object.keys(parsed.answers).length > 0) {
+              restoredAns = parsed.answers;
+              restoredSec = typeof parsed.secondsLeft === 'number' && parsed.secondsLeft > 0 ? parsed.secondsLeft : defaultSec;
+              setRestoredDraftInfo(`已自动恢复上次未交卷草稿（已答 ${Object.keys(restoredAns).length} 题）`);
+            }
+          }
+        } catch {}
+      }
+      setAnswers(restoredAns);
+      setSecondsLeft(restoredSec);
+      // Do not silently burn timer until user clicks start or resumes typing
+      setTimerRunning(false);
     } catch (e: any) {
       setError(e.message || '加载试卷失败');
       setPaper(null);
@@ -90,6 +115,20 @@ export const ExamView: React.FC<ExamViewProps> = ({
     }, 1000);
     return () => clearInterval(t);
   }, [timerRunning, secondsLeft, examResults]);
+
+  // Persist exam draft locally on every answer update so refresh / exit never loses work
+  useEffect(() => {
+    if (!paper || examResults) return;
+    const count = Object.keys(answers).length;
+    if (count === 0) return;
+    try {
+      localStorage.setItem(
+        draftKey(course, kind),
+        JSON.stringify({ paperId: paper.id, answers, secondsLeft, updatedAt: new Date().toISOString() })
+      );
+      setDraftSavedAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+    } catch {}
+  }, [answers, secondsLeft, paper, course, kind, examResults]);
 
   const formatTimer = (sec: number) => {
     const m = Math.floor(sec / 60);
@@ -118,6 +157,9 @@ export const ExamView: React.FC<ExamViewProps> = ({
 
     if (!currentlyAnswered && nextWillBeAnswered && currentCount >= requiredCount) {
       return;
+    }
+    if (!timerRunning && nextWillBeAnswered) {
+      setTimerRunning(true);
     }
     setAnswers((prev) => {
       const copy = { ...prev };
@@ -149,10 +191,12 @@ export const ExamView: React.FC<ExamViewProps> = ({
       setError(null);
       const res = await api.submitExam({ question_ids: activeIds, answers });
       setExamResults(res.results || []);
+      try { localStorage.removeItem(draftKey(course, kind)); } catch {}
+      setRestoredDraftInfo('');
       toast('交卷成功，客观题已自动批改！', 'ok');
       onRefresh();
     } catch (e: any) {
-      setError(e.message || '交卷失败');
+      setError(`${e.message || '交卷失败'}（你的作答草稿已安全保留，可直接点击「重试交卷」）`);
     } finally {
       setSubmitting(false);
     }
@@ -295,27 +339,49 @@ export const ExamView: React.FC<ExamViewProps> = ({
               className="dh-btn dh-btn-secondary !min-h-[34px] !px-3.5 !text-xs"
             >
               <Play className="w-3.5 h-3.5" />
-              {timerRunning ? '暂停' : '继续'}
+              {timerRunning ? '暂停计时' : Object.keys(answers).length > 0 ? '继续计时' : '开始计时'}
             </button>
             <button
               type="button"
-              onClick={() => loadPaper(course, kind)}
+              onClick={() => loadPaper(course, kind, true)}
               className="dh-btn dh-btn-secondary !min-h-[34px] !px-3.5 !text-xs"
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              重置试卷
+              重新开考
             </button>
           </div>
         </div>
+        {(restoredDraftInfo || draftSavedAt) && !examResults && (
+          <div className="mt-3 pt-2.5 border-t border-[var(--divider)] flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span style={{ color: 'var(--success)' }}>
+              {restoredDraftInfo || `作答草稿已自动保存到本机（${draftSavedAt}）`}
+            </span>
+            <span className="text-[var(--text-muted)] font-mono tabular-nums">
+              已答 {Object.keys(answers).length} 题
+            </span>
+          </div>
+        )}
       </div>
 
       {error && (
         <div
-          className="p-4 rounded-2xl border text-sm flex items-center gap-2"
-          style={{ background: 'var(--dio-coral-tint)', borderColor: 'var(--dio-coral-deep)', color: 'var(--dio-coral-deep)' }}
+          className="p-4 rounded-[10px] border text-sm flex flex-wrap items-center justify-between gap-2"
+          style={{ background: 'var(--error-bg)', borderColor: 'var(--error)', color: 'var(--error)' }}
         >
-          <AlertTriangle className="w-4 h-4 shrink-0" />
-          {error}
+          <span className="inline-flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            {error}
+          </span>
+          {Object.keys(answers).length > 0 && !examResults && (
+            <button
+              type="button"
+              onClick={handleSubmitExam}
+              disabled={submitting}
+              className="dh-btn dh-btn-accent !min-h-[32px] !text-xs"
+            >
+              重试交卷
+            </button>
+          )}
         </div>
       )}
 
@@ -323,7 +389,7 @@ export const ExamView: React.FC<ExamViewProps> = ({
 
       {/* Post-Exam Score & Weak-Topic Checklist */}
       {summary && (
-        <div className="rounded-[22px] border-2 p-6 shadow-[var(--shadow-2)] space-y-4 animate-rise" style={{ background: 'var(--surface)', borderColor: 'var(--zone-deep)' }}>
+        <div className="rounded-[12px] border p-6 shadow-[var(--shadow-2)] space-y-4 animate-rise" style={{ background: 'var(--surface)', borderColor: 'var(--action)' }}>
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
               <span className="text-xs uppercase tracking-wider font-semibold" style={{ color: 'var(--zone-deep)' }}>

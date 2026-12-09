@@ -8,6 +8,7 @@ import {
   ChevronUp,
   Columns2,
   Copy,
+  Download,
   ExternalLink,
   Flame,
   FlaskConical,
@@ -20,6 +21,7 @@ import {
   Send,
   Settings2,
   Sparkles,
+  Square,
   Table2,
   Target,
   Trash2,
@@ -96,12 +98,14 @@ export const AiTutorDrawer: React.FC<AiTutorDrawerProps> = ({
 
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
+  const [attachContext, setAttachContext] = useState(true);
   const [streamStatus, setStreamStatus] = useState('');
   const [streamReasoning, setStreamReasoning] = useState('');
   const [elapsedSec, setElapsedSec] = useState(0);
   const [interactionId, setInteractionId] = useState<string>('');
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
   const [expandedReasoning, setExpandedReasoning] = useState<Record<number, boolean>>({});
+  const abortCtrlRef = useRef<AbortController | null>(null);
   const [messages, setMessages] = useState<ChatMsg[]>([
     {
       role: 'assistant',
@@ -143,6 +147,11 @@ export const AiTutorDrawer: React.FC<AiTutorDrawerProps> = ({
   useEffect(() => {
     loadStatus(false);
   }, []);
+
+  // Strict course-level AI session isolation (never carry old thread across courses)
+  useEffect(() => {
+    setInteractionId('');
+  }, [course]);
 
   useEffect(() => {
     if (!sending) {
@@ -248,23 +257,51 @@ export const AiTutorDrawer: React.FC<AiTutorDrawerProps> = ({
   };
 
   const openChatGptCompanion = async (customPrompt?: string) => {
-    const prompt =
+    const fullCopy =
       customPrompt ||
       `我正在复习《${course}》${topic ? `「${topic}」` : ''}，下面是本章知识档案，请用最清晰的逻辑框架+生活化例子+易混对比帮我彻底搞懂：\n\n${pageContext.slice(0, 1800)}`;
+    const shortUrlPrompt = `帮我梳理《${course}》${topic ? `「${topic}」` : ''}的核心机制、易混辨析与考场得分关键词（完整上下文已复制到剪贴板，可直接 Ctrl+V 粘贴）`;
     try {
-      await navigator.clipboard?.writeText(prompt);
+      await navigator.clipboard?.writeText(fullCopy);
     } catch {}
     const bridge = (window as any)?.pywebview?.api;
     if (bridge?.open_chatgpt_window) {
       try {
-        await bridge.open_chatgpt_window(prompt);
-        toast('已打开 ChatGPT 原生伴随窗，并自动预填本章档案（同时已复制剪贴板）', 'ok');
+        await bridge.open_chatgpt_window(shortUrlPrompt);
+        toast('已打开 ChatGPT 伴随窗，完整讲义上下文已复制到剪贴板（不经 URL 传输）', 'ok');
         return;
       } catch {}
     }
-    const url = `https://chatgpt.com/?q=${encodeURIComponent(prompt.slice(0, 2200))}`;
+    const url = `https://chatgpt.com/?q=${encodeURIComponent(shortUrlPrompt)}`;
     window.open(url, '_blank', 'noopener,noreferrer');
-    toast('已在新标签打开 ChatGPT 订阅页面并预填本章档案', 'ok');
+    toast('已打开 ChatGPT 页面，完整上下文已复制到剪贴板（Ctrl+V 可粘贴）', 'ok');
+  };
+
+  const stopGeneration = () => {
+    abortCtrlRef.current?.abort();
+    abortCtrlRef.current = null;
+    setSending(false);
+    setStreamStatus('');
+    toast('已停止本次生成', 'info');
+  };
+
+  const exportChatMarkdown = () => {
+    const md = messages
+      .slice(1)
+      .map((m) => (m.role === 'user' ? `## 提问：${m.text}` : m.text))
+      .join('\n\n---\n\n');
+    if (!md.trim()) {
+      toast('当前还没有对话记录可导出', 'info');
+      return;
+    }
+    const blob = new Blob([`# ${course}${topic ? ` · ${topic}` : ''} — AI 学习画布记录\n\n${md}\n`], {
+      type: 'text/markdown;charset=utf-8',
+    });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `UniSprint-AI学习记录-${course}.md`;
+    a.click();
+    toast('已导出对话记录 (.md)', 'ok');
   };
 
   const sendMessage = async (
@@ -288,8 +325,15 @@ export const AiTutorDrawer: React.FC<AiTutorDrawerProps> = ({
     setStreamReasoning('');
 
     const mergedContext = opts?.extraContext
-      ? `${opts.extraContext}\n\n${pageContext}`
-      : pageContext;
+      ? attachContext
+        ? `${opts.extraContext}\n\n${pageContext}`
+        : opts.extraContext
+      : attachContext
+      ? pageContext
+      : '';
+
+    const ctrl = new AbortController();
+    abortCtrlRef.current = ctrl;
 
     try {
       const res = await api.aiChatStream(
@@ -303,6 +347,7 @@ export const AiTutorDrawer: React.FC<AiTutorDrawerProps> = ({
         {
           onStatus: (s) => setStreamStatus(s),
           onReasoning: (r) => setStreamReasoning((prev) => (prev ? `${prev}\n${r}` : r)),
+          signal: ctrl.signal,
         }
       );
       if (res.interaction_id) setInteractionId(res.interaction_id);
@@ -324,6 +369,7 @@ export const AiTutorDrawer: React.FC<AiTutorDrawerProps> = ({
         },
       ]);
     } catch (e: any) {
+      if (e?.name === 'AbortError') return;
       const msg = e.message || '调用失败';
       const needConfigHint = !isEngineReady || /401|403|api key/i.test(msg);
       setMessages((prev) => [
@@ -337,6 +383,7 @@ export const AiTutorDrawer: React.FC<AiTutorDrawerProps> = ({
       ]);
       if (!isEngineReady) setShowSettings(true);
     } finally {
+      abortCtrlRef.current = null;
       setSending(false);
       setStreamStatus('');
       setStreamReasoning('');
@@ -418,13 +465,12 @@ export const AiTutorDrawer: React.FC<AiTutorDrawerProps> = ({
         <button
           type="button"
           onClick={() => setOpen(true)}
-          className="fixed bottom-5 right-5 z-40 dh-btn !min-h-[48px] !px-5 shadow-[var(--shadow-3)] print:hidden"
-          style={{ background: 'var(--dio-mint-deep)', color: 'var(--dio-white)' }}
-          title="打开 GPT-5 学习画布与冲刺助教 (Alt+A)"
+          className="fixed bottom-16 lg:bottom-5 right-5 z-40 dh-btn dh-btn-accent !min-h-[42px] !px-4 shadow-[var(--shadow-2)] print:hidden"
+          title="打开 AI 学习画布 (Alt+A)"
         >
           <Sparkles className="w-4 h-4" />
-          <span>{effectiveProvider === 'chatgpt_sub' && chatgptSubReady ? 'GPT-5 学习画布' : 'AI 冲刺学习画布'}</span>
-          <kbd className="hidden sm:inline px-1.5 py-0.5 rounded bg-white/20 text-[10px] font-mono">Alt+A</kbd>
+          <span>AI 学习画布</span>
+          <kbd className="hidden sm:inline px-1.5 py-0.5 rounded bg-white/15 text-[10px] font-mono">Alt+A</kbd>
         </button>
       )}
 
@@ -523,6 +569,14 @@ export const AiTutorDrawer: React.FC<AiTutorDrawerProps> = ({
 
                 <button
                   type="button"
+                  onClick={exportChatMarkdown}
+                  title="导出对话记录为 Markdown"
+                  className="p-2 rounded-[8px] hover:bg-[var(--bg-alt)] text-[var(--text-secondary)] cursor-pointer"
+                >
+                  <Download className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
                   onClick={() => setShowSettings((s) => !s)}
                   title="切换 AI 引擎（ChatGPT 订阅 / OpenAI 兼容 / Gemini）"
                   className="p-2 rounded-full hover:bg-[var(--bg-alt)] text-[var(--text-secondary)] cursor-pointer"
@@ -551,14 +605,25 @@ export const AiTutorDrawer: React.FC<AiTutorDrawerProps> = ({
               </div>
             </div>
 
-            {/* Active Grounded Knowledge Dossier Strip */}
-            <div className="px-5 py-2 text-[11px] bg-[var(--bg-soft)] border-b border-[var(--line)] flex items-center justify-between gap-2 text-[var(--text-muted)]">
+            {/* Active Grounded Knowledge Dossier Strip (User-Controllable!) */}
+            <div className="px-5 py-2 text-[11.5px] bg-[var(--bg-soft)] border-b border-[var(--divider)] flex flex-wrap items-center justify-between gap-2 text-[var(--text-muted)]">
               <div className="truncate">
-                已自动注入本章知识档案：<strong className="text-[var(--text)]">{course}</strong>
-                {topic ? ` · ${topic}` : ''}
-                <span className="ml-1.5 opacity-80">（含微课要点 / 易混对 / 双语词 / 课件摘录 / 真题）</span>
+                {attachContext ? (
+                  <>
+                    发送时附带本章档案：<strong className="text-[var(--text)]">{course}</strong>
+                    {topic ? ` · ${topic}` : ''}（{pageContext.length} 字）
+                  </>
+                ) : (
+                  <span>已关闭自动附带上下文（仅发送你输入的提问）</span>
+                )}
               </div>
-              <span className="shrink-0 font-mono text-[10px] opacity-70">{pageContext.length} 字上下文</span>
+              <button
+                type="button"
+                onClick={() => setAttachContext((v) => !v)}
+                className="px-2 py-0.5 rounded-[6px] border border-[var(--divider)] bg-[var(--surface)] text-[11px] font-medium text-[var(--text-secondary)] hover:border-[var(--control-border)] cursor-pointer shrink-0"
+              >
+                {attachContext ? '移除本章上下文' : '+ 附带本章上下文'}
+              </button>
             </div>
 
             {/* Multi-Provider Settings Panel */}
@@ -891,21 +956,26 @@ export const AiTutorDrawer: React.FC<AiTutorDrawerProps> = ({
                 </div>
               ))}
 
-              {/* Live Streaming Progress Card */}
+              {/* Live Streaming Progress Card with Stop Button */}
               {sending && (
-                <div className="rounded-2xl border border-[var(--line-mid)] bg-[var(--bg-soft)] p-3.5 space-y-2 animate-rise">
+                <div className="rounded-[10px] border border-[var(--divider)] bg-[var(--bg-soft)] p-3.5 space-y-2">
                   <div className="flex items-center justify-between gap-2 text-xs">
                     <div className="flex items-center gap-2 font-medium text-[var(--text)]">
-                      <span
-                        className="w-2 h-2 rounded-full animate-ping"
-                        style={{ background: 'var(--dio-mint-deep)' }}
-                      />
-                      <span>{streamStatus || 'GPT-5 正在组织可视化知识图与深度解答…'}</span>
+                      <span>{streamStatus || '正在检索资料并生成结构化回答…'}</span>
                     </div>
-                    <span className="font-mono text-[11px] text-[var(--text-muted)]">{elapsedSec.toFixed(1)}s</span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="font-mono tabular-nums text-[11px] text-[var(--text-muted)]">{elapsedSec.toFixed(1)}s</span>
+                      <button
+                        type="button"
+                        onClick={stopGeneration}
+                        className="px-2 py-0.5 rounded-[6px] border border-[var(--divider)] bg-[var(--surface)] text-[11px] text-[var(--error)] inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Square className="w-2.5 h-2.5 fill-current" /> 停止
+                      </button>
+                    </div>
                   </div>
                   {streamReasoning && (
-                    <div className="text-[11.5px] text-[var(--text-secondary)] bg-[var(--surface)] rounded-xl p-2.5 border border-[var(--line)] max-h-28 overflow-y-auto whitespace-pre-wrap">
+                    <div className="text-[11.5px] text-[var(--text-secondary)] bg-[var(--surface)] rounded-[8px] p-2.5 border border-[var(--divider)] max-h-28 overflow-y-auto whitespace-pre-wrap">
                       {streamReasoning}
                     </div>
                   )}

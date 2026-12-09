@@ -76,6 +76,9 @@ export const LearnView: React.FC<LearnViewProps> = ({
   const [showWorkedAns, setShowWorkedAns] = useState(false);
   const [clozeMode, setClozeMode] = useState(false);
   const [revealedCloze, setRevealedCloze] = useState<Record<number, boolean>>({});
+  const [recallMode, setRecallMode] = useState(false);
+  const [recallDraft, setRecallDraft] = useState('');
+  const [recallRevealed, setRecallRevealed] = useState(false);
 
   const courseLessons = lessons.filter((l) => l.course === selectedCourse);
   const curLesson = courseLessons.find((l) => l.topic === selectedTopic) || courseLessons[0];
@@ -98,6 +101,8 @@ export const LearnView: React.FC<LearnViewProps> = ({
     setLightboxIdx(null);
     setClozeMode(false);
     setRevealedCloze({});
+    setRecallDraft('');
+    setRecallRevealed(false);
     if (section === 'practice' && curLesson) {
       loadNext();
     }
@@ -242,11 +247,11 @@ export const LearnView: React.FC<LearnViewProps> = ({
                       key={t.key}
                       type="button"
                       onClick={() => setSection(t.key)}
-                      className="px-3.5 py-2 rounded-full text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-all border"
+                      className="px-3.5 py-2 rounded-[8px] text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors border"
                       style={
                         active
-                          ? { background: 'var(--zone-deep)', borderColor: 'var(--zone-deep)', color: 'var(--dio-white)' }
-                          : { background: 'var(--bg-soft)', borderColor: 'var(--line)', color: 'var(--text-secondary)' }
+                          ? { background: 'var(--action)', borderColor: 'var(--action)', color: 'var(--on-action)' }
+                          : { background: 'var(--bg-soft)', borderColor: 'var(--divider)', color: 'var(--text-secondary)' }
                       }
                     >
                       {t.icon}
@@ -269,28 +274,79 @@ export const LearnView: React.FC<LearnViewProps> = ({
                   </div>
 
                   <div>
-                    <h3 className="text-sm font-bold text-[var(--text)] mb-3 flex items-center gap-2">
-                      <Sparkles className="w-4 h-4" style={{ color: 'var(--zone-deep)' }} />
-                      双语核心得分点（点击彩色术语胶囊可查英汉释义）
-                    </h3>
-                    <ul className="space-y-2.5 text-sm text-[var(--text-secondary)]">
-                      {curLesson.bilingual_key_points.map((pt, i) => (
-                        <li
-                          key={i}
-                          className="flex items-start gap-2.5 p-3 rounded-xl bg-[var(--bg-soft)] border border-[var(--line)]"
-                        >
-                          <span
-                            className="w-5 h-5 rounded-full text-[11px] font-mono font-bold flex items-center justify-center shrink-0 mt-0.5"
-                            style={{ background: 'var(--zone-tint)', color: 'var(--zone-deep)' }}
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                      <h3 className="text-sm font-bold text-[var(--text)] flex items-center gap-2">
+                        <Sparkles className="w-4 h-4" style={{ color: 'var(--action)' }} />
+                        双语核心得分点（点击彩色术语胶囊可查英汉释义）
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRecallMode((v) => !v);
+                          setRecallRevealed(false);
+                        }}
+                        className="source-chip"
+                        style={
+                          recallMode
+                            ? { background: 'var(--action-subtle)', borderColor: 'var(--action)', color: 'var(--action)' }
+                            : undefined
+                        }
+                      >
+                        {recallMode ? '退出关答案回忆' : '关答案主动回忆'}
+                      </button>
+                    </div>
+
+                    {recallMode && !recallRevealed ? (
+                      <div className="p-4 rounded-[10px] border border-[var(--divider)] bg-[var(--bg-soft)] space-y-3">
+                        <div className="text-xs font-semibold text-[var(--text)]">
+                          先不看要点，试着用你自己的 1–2 句话复述「{curLesson.topic}」的核心机制与关键实验：
+                        </div>
+                        <textarea
+                          rows={3}
+                          value={recallDraft}
+                          onChange={(e) => setRecallDraft(e.target.value)}
+                          placeholder="先主动回忆写下关键词或结论，再对照标准得分点..."
+                          className="w-full p-3 rounded-[8px] border border-[var(--line-mid)] bg-[var(--surface)] text-sm text-[var(--text)]"
+                        />
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs text-[var(--text-muted)]">主动检索后再对照要点，长期记忆保留更稳</span>
+                          <button
+                            type="button"
+                            onClick={() => setRecallRevealed(true)}
+                            className="dh-btn dh-btn-accent !min-h-[34px] !text-xs"
                           >
-                            {i + 1}
-                          </span>
-                          <div className="leading-relaxed">
-                            <MathText text={pt} glossary={glossary} />
+                            展开要点对照自评
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        {recallMode && recallDraft.trim() && (
+                          <div className="mb-3 p-3 rounded-[8px] border border-[var(--divider)] bg-[var(--action-subtle)]/50 text-xs text-[var(--text-secondary)]">
+                            <strong style={{ color: 'var(--action)' }}>你刚才的无提示回忆：</strong>
+                            {recallDraft}
                           </div>
-                        </li>
-                      ))}
-                    </ul>
+                        )}
+                        <ul className="space-y-2 text-sm text-[var(--text-secondary)]">
+                          {curLesson.bilingual_key_points.map((pt, i) => (
+                            <li
+                              key={i}
+                              className="flex items-start gap-2.5 p-3 rounded-[8px] bg-[var(--bg-soft)] border border-[var(--divider)]"
+                            >
+                              <span
+                                className="w-5 h-5 rounded-[6px] text-[11px] font-mono font-bold flex items-center justify-center shrink-0 mt-0.5 tabular-nums"
+                                style={{ background: 'var(--zone-tint)', color: 'var(--zone-deep)' }}
+                              >
+                                {i + 1}
+                              </span>
+                              <div className="leading-relaxed">
+                                <MathText text={pt} glossary={glossary} />
+                              </div>
+                            </li>
+                          ))}
+                        </ul>
+                      </>
+                    )}
                   </div>
 
                   {curLesson.confusable_pairs.length > 0 && (
