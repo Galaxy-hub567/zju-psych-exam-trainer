@@ -5,6 +5,7 @@ import {
   Code2,
   Copy,
   Download,
+  Image as ImageIcon,
   Lightbulb,
   Maximize2,
   Network,
@@ -25,6 +26,7 @@ interface RichAiMessageProps {
 type Block =
   | { type: 'heading'; level: number; text: string }
   | { type: 'mermaid'; code: string }
+  | { type: 'svg'; code: string }
   | { type: 'code'; lang: string; code: string }
   | { type: 'math_block'; expr: string }
   | { type: 'table'; headers: string[]; rows: string[][] }
@@ -393,6 +395,303 @@ const MermaidDiagramCard: React.FC<{ code: string; onFixMermaid?: (broken: strin
   );
 };
 
+function sanitizeRawSvg(raw: string, scopeId: string): { html: string; label: string } | null {
+  try {
+    const trimmed = raw.trim();
+    const match = trimmed.match(/<svg[\s\S]*<\/svg>/i);
+    if (!match) return null;
+    const parser = new DOMParser();
+    let doc = parser.parseFromString(match[0], 'image/svg+xml');
+    let svgEl = doc.querySelector('svg');
+    if (!svgEl || doc.querySelector('parsererror')) {
+      const htmlDoc = parser.parseFromString(match[0], 'text/html');
+      svgEl = htmlDoc.querySelector('svg');
+    }
+    if (!svgEl) return null;
+
+    const blockedTags = new Set([
+      'script',
+      'foreignobject',
+      'iframe',
+      'object',
+      'embed',
+      'link',
+      'meta',
+      'base',
+      'audio',
+      'video',
+      'applet',
+    ]);
+    const toRemove: Element[] = [];
+    const allEls = [svgEl, ...Array.from(svgEl.querySelectorAll('*'))];
+    for (const el of allEls) {
+      const tag = el.tagName.toLowerCase();
+      if (blockedTags.has(tag)) {
+        toRemove.push(el);
+        continue;
+      }
+      if (tag === 'style' && el.textContent) {
+        el.textContent = el.textContent.replace(/@import|expression\s*\(|javascript:|url\s*\(\s*['"]?https?:/gi, '');
+      }
+      for (const attr of Array.from(el.attributes)) {
+        const an = attr.name.toLowerCase();
+        const av = attr.value.trim();
+        if (an.startsWith('on')) {
+          el.removeAttribute(attr.name);
+        } else if (
+          (an === 'href' || an === 'xlink:href' || an === 'src') &&
+          !/^#[A-Za-z0-9_-]+$/.test(av)
+        ) {
+          el.removeAttribute(attr.name);
+        } else if (/javascript:|data:text\/html/i.test(av)) {
+          el.removeAttribute(attr.name);
+        }
+      }
+    }
+    for (const el of toRemove) el.remove();
+
+    // Scope internal IDs so multiple SVGs in the same chat never collide on gradient/clipPath IDs
+    const idMap = new Map<string, string>();
+    for (const el of Array.from(svgEl.querySelectorAll('[id]'))) {
+      const oldId = el.getAttribute('id');
+      if (oldId && !idMap.has(oldId)) {
+        const nextId = `svg_${scopeId}_${oldId}`;
+        idMap.set(oldId, nextId);
+        el.setAttribute('id', nextId);
+      }
+    }
+    if (idMap.size > 0) {
+      for (const el of [svgEl, ...Array.from(svgEl.querySelectorAll('*'))]) {
+        for (const attr of Array.from(el.attributes)) {
+          let val = attr.value;
+          let changed = false;
+          if (val.includes('url(#')) {
+            val = val.replace(/url\(#([^)]+)\)/g, (m, id) => {
+              const mapped = idMap.get(id);
+              if (mapped) {
+                changed = true;
+                return `url(#${mapped})`;
+              }
+              return m;
+            });
+          }
+          if ((attr.name === 'href' || attr.name === 'xlink:href') && val.startsWith('#')) {
+            const mapped = idMap.get(val.slice(1));
+            if (mapped) {
+              val = `#${mapped}`;
+              changed = true;
+            }
+          }
+          if (changed) el.setAttribute(attr.name, val);
+        }
+      }
+    }
+
+    if (!svgEl.getAttribute('xmlns')) {
+      svgEl.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+    }
+    if (!svgEl.getAttribute('viewBox')) {
+      const wNum = parseFloat(svgEl.getAttribute('width') || '');
+      const hNum = parseFloat(svgEl.getAttribute('height') || '');
+      if (Number.isFinite(wNum) && Number.isFinite(hNum) && wNum > 0 && hNum > 0) {
+        svgEl.setAttribute('viewBox', `0 0 ${wNum} ${hNum}`);
+      }
+    }
+    const label = (svgEl.getAttribute('aria-label') || svgEl.querySelector('title')?.textContent || '').trim();
+    const serialized = new XMLSerializer().serializeToString(svgEl);
+    return { html: serialized, label };
+  } catch {
+    return null;
+  }
+}
+
+const SvgIllustrationCard: React.FC<{ code: string }> = ({ code }) => {
+  const uid = useId().replace(/[^a-zA-Z0-9]/g, '');
+  const [showCode, setShowCode] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [lightbox, setLightbox] = useState(false);
+  const [zoom, setZoom] = useState(1);
+
+  const isDark =
+    typeof document !== 'undefined' && document.documentElement.classList.contains('dim');
+
+  const safeSvg = useMemo(() => sanitizeRawSvg(code, uid), [code, uid]);
+
+  useEffect(() => {
+    if (!lightbox) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLightbox(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [lightbox]);
+
+  const handleCopy = () => {
+    navigator.clipboard?.writeText(code);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1600);
+  };
+
+  const handleDownloadSvg = () => {
+    if (!safeSvg) return;
+    const blob = new Blob([safeSvg.html], { type: 'image/svg+xml;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${safeSvg.label || 'UniSprint-矢量图示'}.svg`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  if (!safeSvg) {
+    return <CodeBlockCard lang="svg" code={code} />;
+  }
+
+  return (
+    <div className="my-3 rounded-2xl border border-[var(--line-mid)] bg-[var(--surface)] overflow-hidden shadow-[var(--shadow-1)]">
+      <div className="px-3 py-2 bg-[var(--bg-alt)] border-b border-[var(--line)] flex flex-wrap items-center justify-between gap-2 text-[11px]">
+        <div className="inline-flex items-center gap-1.5 font-semibold" style={{ color: 'var(--action)' }}>
+          <ImageIcon className="w-3.5 h-3.5" />
+          <span>SVG 矢量图示{safeSvg.label ? ` · ${safeSvg.label}` : ''}</span>
+        </div>
+        <div className="flex flex-wrap items-center gap-1">
+          <button
+            type="button"
+            onClick={() => {
+              setZoom(1);
+              setLightbox(true);
+            }}
+            className="px-2 py-1 rounded-lg hover:bg-[var(--surface)] text-[var(--text-secondary)] inline-flex items-center gap-1 cursor-pointer border border-transparent hover:border-[var(--line-mid)]"
+            title="全屏放大查看"
+          >
+            <Maximize2 className="w-3 h-3" /> 放大
+          </button>
+          <button
+            type="button"
+            onClick={() => downloadSvgAsPng(safeSvg.html, `${safeSvg.label || 'UniSprint-矢量图示'}.png`, isDark)}
+            className="px-2 py-1 rounded-lg hover:bg-[var(--surface)] text-[var(--text-secondary)] inline-flex items-center gap-1 cursor-pointer border border-transparent hover:border-[var(--line-mid)]"
+            title="导出 2x 高清 PNG 图片"
+          >
+            <Download className="w-3 h-3" /> 存 PNG
+          </button>
+          <button
+            type="button"
+            onClick={handleDownloadSvg}
+            className="px-2 py-1 rounded-lg hover:bg-[var(--surface)] text-[var(--text-secondary)] inline-flex items-center gap-1 cursor-pointer border border-transparent hover:border-[var(--line-mid)]"
+            title="下载原始矢量 SVG"
+          >
+            SVG
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowCode((s) => !s)}
+            className="px-2 py-1 rounded-lg hover:bg-[var(--surface)] text-[var(--text-secondary)] inline-flex items-center gap-1 cursor-pointer"
+          >
+            <Code2 className="w-3 h-3" /> {showCode ? '隐藏源码' : '源码'}
+          </button>
+          <button
+            type="button"
+            onClick={handleCopy}
+            className="px-2 py-1 rounded-lg hover:bg-[var(--surface)] text-[var(--text-secondary)] inline-flex items-center gap-1 cursor-pointer"
+          >
+            {copied ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+            {copied ? '已复制' : '复制'}
+          </button>
+        </div>
+      </div>
+
+      <div
+        className="p-4 overflow-x-auto flex justify-center cursor-zoom-in bg-[var(--surface)]"
+        onClick={() => {
+          setZoom(1);
+          setLightbox(true);
+        }}
+        title="点击全屏放大查看"
+      >
+        <div
+          className="w-full flex justify-center [&>svg]:max-w-full [&>svg]:max-h-[460px] [&>svg]:h-auto"
+          dangerouslySetInnerHTML={{ __html: safeSvg.html }}
+        />
+      </div>
+
+      {showCode && (
+        <pre className="px-3.5 py-2.5 border-t border-[var(--line)] bg-[var(--bg-soft)] overflow-x-auto text-[11px] font-mono leading-relaxed text-[var(--text-secondary)]">
+          {code}
+        </pre>
+      )}
+
+      {lightbox && (
+        <div
+          className="fixed inset-0 z-[70] bg-black/65 backdrop-blur-sm flex flex-col p-4 sm:p-6"
+          onClick={() => setLightbox(false)}
+        >
+          <div
+            className="max-w-5xl w-full h-full mx-auto rounded-3xl border border-[var(--line)] bg-[var(--surface)] shadow-[var(--shadow-3)] flex flex-col overflow-hidden animate-rise"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-3 border-b border-[var(--line)] bg-[var(--bg-alt)] flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-sm font-bold text-[var(--text)]">
+                <ImageIcon className="w-4 h-4" style={{ color: 'var(--action)' }} />
+                <span>{safeSvg.label || 'SVG 矢量图示'} · 全屏高清视图</span>
+              </div>
+              <div className="flex items-center gap-1.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.2).toFixed(2))))}
+                  className="p-1.5 rounded-lg border border-[var(--line-mid)] hover:bg-[var(--surface)] cursor-pointer"
+                  title="缩小"
+                >
+                  <ZoomOut className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setZoom(1)}
+                  className="px-2 py-1 rounded-lg border border-[var(--line-mid)] hover:bg-[var(--surface)] font-mono cursor-pointer"
+                >
+                  {Math.round(zoom * 100)}%
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setZoom((z) => Math.min(2.6, Number((z + 0.2).toFixed(2))))}
+                  className="p-1.5 rounded-lg border border-[var(--line-mid)] hover:bg-[var(--surface)] cursor-pointer"
+                  title="放大"
+                >
+                  <ZoomIn className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => downloadSvgAsPng(safeSvg.html, `${safeSvg.label || 'UniSprint-矢量图示'}.png`, isDark)}
+                  className="px-3 py-1.5 rounded-full font-semibold inline-flex items-center gap-1 cursor-pointer ml-1"
+                  style={{ background: 'var(--action)', color: 'var(--on-action)' }}
+                >
+                  <Download className="w-3.5 h-3.5" /> 保存高清 PNG
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLightbox(false)}
+                  className="p-1.5 rounded-full hover:bg-[var(--surface)] text-[var(--text-secondary)] cursor-pointer ml-1"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+            <div className="flex-1 overflow-auto p-6 flex items-center justify-center bg-[var(--surface)]">
+              <div
+                style={{
+                  transform: `scale(${zoom})`,
+                  transformOrigin: 'center center',
+                  transition: 'transform 140ms ease',
+                }}
+                dangerouslySetInnerHTML={{ __html: safeSvg.html }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
 const CodeBlockCard: React.FC<{ lang: string; code: string }> = ({ lang, code }) => {
   const [copied, setCopied] = useState(false);
   return (
@@ -480,8 +779,35 @@ function parseMarkdownBlocks(raw: string): Block[] {
       const code = buf.join('\n').trimEnd();
       if (lang === 'mermaid') {
         blocks.push({ type: 'mermaid', code });
+      } else if (
+        (lang === 'svg' || lang === 'xml' || lang === 'html' || lang === '') &&
+        /<svg[\s>]/i.test(code) &&
+        /<\/svg>/i.test(code)
+      ) {
+        blocks.push({ type: 'svg', code });
       } else {
         blocks.push({ type: 'code', lang, code });
+      }
+      continue;
+    }
+
+    // Raw inline / multi-line <svg ...>...</svg> block in Markdown prose
+    if (/^<svg(?:\s|>)/i.test(trimmed)) {
+      const buf: string[] = [line];
+      let hasClose = /<\/svg>/i.test(trimmed);
+      i++;
+      while (!hasClose && i < lines.length) {
+        buf.push(lines[i]);
+        if (/<\/svg>/i.test(lines[i])) {
+          hasClose = true;
+        }
+        i++;
+      }
+      const joinedSvg = buf.join('\n');
+      if (hasClose) {
+        blocks.push({ type: 'svg', code: joinedSvg });
+      } else {
+        blocks.push({ type: 'code', lang: 'svg', code: joinedSvg });
       }
       continue;
     }
@@ -572,6 +898,7 @@ function parseMarkdownBlocks(raw: string): Block[] {
       if (
         !nt ||
         nt.startsWith('```') ||
+        /^<svg(?:\s|>)/i.test(nt) ||
         nt === '$$' ||
         /^#{1,4}\s+/.test(nt) ||
         nt.startsWith('>') ||
@@ -599,6 +926,9 @@ export const RichAiMessage: React.FC<RichAiMessageProps> = ({ text, glossary = [
       {blocks.map((b, idx) => {
         if (b.type === 'mermaid') {
           return <MermaidDiagramCard key={idx} code={b.code} onFixMermaid={onFixMermaid} />;
+        }
+        if (b.type === 'svg') {
+          return <SvgIllustrationCard key={idx} code={b.code} />;
         }
         if (b.type === 'code') {
           return <CodeBlockCard key={idx} lang={b.lang} code={b.code} />;
