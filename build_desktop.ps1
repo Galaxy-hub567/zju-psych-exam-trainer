@@ -26,8 +26,9 @@ if (Test-Path $UserDataDir) {
 
 try {
     if (Test-Path $BuildWork) { Remove-Item -Recurse -Force $BuildWork }
-    if (Test-Path $AppOutDir) { Remove-Item -Recurse -Force $AppOutDir }
     New-Item -ItemType Directory -Force -Path $ReleaseDir | Out-Null
+    $StageDist = Join-Path $BuildWork "dist"
+    $StageAppDir = Join-Path $StageDist "UniSprintStudio"
 
     Write-Host "[3/4] Packaging UniSprintStudio.exe via PyInstaller (--onedir --windowed)..."
     $env:PYINSTALLER_CONFIG_DIR = "D:\AntigravityProjects\.pyinstaller-cache"
@@ -39,7 +40,7 @@ try {
         "--windowed",
         "--name", "UniSprintStudio",
         "--icon", (Join-Path $Root "assets\icon.ico"),
-        "--distpath", $ReleaseDir,
+        "--distpath", $StageDist,
         "--workpath", $BuildWork,
         "--specpath", $BuildWork,
         "--add-data", "$Root\frontend\dist;frontend\dist",
@@ -82,7 +83,7 @@ try {
     & $VenvPy @ArgsList
     if ($LASTEXITCODE -ne 0) { throw "PyInstaller exited with code $LASTEXITCODE" }
 
-    Write-Host "[4/4] Creating one-click Desktop Shortcut helper and Portable ZIP..."
+    Write-Host "[4/4] Installing staged bundle into release & creating Portable ZIP..."
     $ShortcutHelper = @'
 $WshShell = New-Object -ComObject WScript.Shell
 $Desktop = [Environment]::GetFolderPath("Desktop")
@@ -95,11 +96,17 @@ $Shortcut.Description = "UniSprint Studio - 大学专业课速通工作台（离
 $Shortcut.Save()
 Write-Host "已成功在桌面创建 UniSprint Studio 快捷方式！"
 '@
-    Set-Content -Path (Join-Path $AppOutDir "创建桌面快捷方式.ps1") -Value $ShortcutHelper -Encoding UTF8
+    Set-Content -Path (Join-Path $StageAppDir "创建桌面快捷方式.ps1") -Value $ShortcutHelper -Encoding UTF8
 
     $ZipPath = Join-Path $ReleaseDir "UniSprintStudio-Windows-Portable.zip"
     if (Test-Path $ZipPath) { Remove-Item -Force $ZipPath }
-    Compress-Archive -Path $AppOutDir -DestinationPath $ZipPath -CompressionLevel Optimal
+    Compress-Archive -Path $StageAppDir -DestinationPath $ZipPath -CompressionLevel Optimal
+
+    New-Item -ItemType Directory -Force -Path $AppOutDir | Out-Null
+    Get-ChildItem -Path $AppOutDir -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne "UserData" } | Remove-Item -Recurse -Force
+    Get-ChildItem -Path $StageAppDir -Force | ForEach-Object {
+        Move-Item -Path $_.FullName -Destination (Join-Path $AppOutDir $_.Name) -Force
+    }
 } finally {
     if (Test-Path $UserDataBackup) {
         New-Item -ItemType Directory -Force -Path $AppOutDir | Out-Null
