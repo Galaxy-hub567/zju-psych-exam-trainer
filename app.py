@@ -1544,6 +1544,11 @@ class TrainerHandler(BaseHTTPRequestHandler):
             custom_list = [json.loads(r["payload_json"]) for r in crows]
             return self._send_json(200, custom_list + data)
 
+        if path == "/api/senior-vault":
+            sv_file = DATA_DIR / "senior_vault.json"
+            data = json.loads(sv_file.read_text(encoding="utf-8")) if sv_file.exists() else {}
+            return self._send_json(200, data)
+
         if path == "/api/transcripts":
             course = (qs.get("course") or [""])[0].strip()
             topic = (qs.get("topic") or [""])[0].strip()

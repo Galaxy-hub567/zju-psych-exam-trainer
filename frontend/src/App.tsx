@@ -10,6 +10,7 @@ import {
   FileCheck2,
   FolderOpen,
   FolderPlus,
+  Layers,
   LayoutDashboard,
   Maximize2,
   Mic,
@@ -43,6 +44,7 @@ import type {
   OverviewData,
   PastExamsPayload,
   RuntimeInfo,
+  SeniorVaultData,
   SlideItem,
   SrsDueData,
   StarredItem,
@@ -57,12 +59,14 @@ import { GlossaryView } from './views/GlossaryView';
 import { LearnView } from './views/LearnView';
 import { PastExamsView } from './views/PastExamsView';
 import { ReviewView } from './views/ReviewView';
+import { SeniorVaultView } from './views/SeniorVaultView';
 import { TranscriptsView } from './views/TranscriptsView';
 
 type TabKey =
   | 'dashboard'
   | 'learn'
   | 'transcripts'
+  | 'senior-vault'
   | 'glossary'
   | 'cheatsheet'
   | 'review'
@@ -79,7 +83,7 @@ const THEME_KEY = 'psystudio.theme_mode';
 
 function hubForTab(tab: TabKey): PrimaryHub | null {
   if (tab === 'dashboard') return 'today';
-  if (tab === 'learn' || tab === 'transcripts' || tab === 'glossary' || tab === 'cheatsheet') return 'learn';
+  if (tab === 'learn' || tab === 'transcripts' || tab === 'senior-vault' || tab === 'glossary' || tab === 'cheatsheet') return 'learn';
   if (tab === 'review') return 'practice';
   if (tab === 'past-exams' || tab === 'exam') return 'exam';
   return null;
@@ -178,6 +182,7 @@ export default function App() {
   const [slides, setSlides] = useState<SlideItem[]>([]);
   const [pastExams, setPastExams] = useState<PastExamsPayload | null>(null);
   const [cheatsheets, setCheatsheets] = useState<CheatSheetsData | null>(null);
+  const [seniorVault, setSeniorVault] = useState<SeniorVaultData | null>(null);
   const [srsDue, setSrsDue] = useState<SrsDueData | null>(null);
   const [stars, setStars] = useState<StarredItem[]>([]);
 
@@ -233,7 +238,7 @@ export default function App() {
         try { return decodeURIComponent(p); } catch { return p; }
       });
       const head = parts[0];
-      const validTabs: TabKey[] = ['dashboard', 'learn', 'transcripts', 'glossary', 'cheatsheet', 'review', 'past-exams', 'exam', 'studio', 'admin'];
+      const validTabs: TabKey[] = ['dashboard', 'learn', 'transcripts', 'senior-vault', 'glossary', 'cheatsheet', 'review', 'past-exams', 'exam', 'studio', 'admin'];
       if (head === 'today') {
         setTab('dashboard');
       } else if (head === 'practice') {
@@ -296,11 +301,12 @@ export default function App() {
         api.getMicroLessons(),
         api.getCourses(),
       ]);
-      const [gl, sl, pe, cs, srs, st, vd, rt, gv, tr] = await Promise.all([
+      const [gl, sl, pe, cs, sv, srs, st, vd, rt, gv, tr] = await Promise.all([
         api.getGlossary().catch(() => [] as GlossaryTerm[]),
         api.getSlides().catch(() => [] as SlideItem[]),
         api.getPastExams().catch(() => null),
         api.getCheatsheets().catch(() => null),
+        api.getSeniorVault().catch(() => null),
         api.getSrsDue().catch(() => null),
         api.getStars().catch(() => [] as StarredItem[]),
         api.getVideos().catch(() => [] as CourseVideo[]),
@@ -340,6 +346,7 @@ export default function App() {
                 setSlides(sl);
                 setPastExams(pe);
                 setCheatsheets(cs);
+                setSeniorVault(sv);
                 setCourses(cr);
                 setVideos(vd);
                 setGeneratedVideos(gv);
@@ -361,6 +368,7 @@ export default function App() {
       setSlides(sl);
       setPastExams(pe);
       setCheatsheets(cs);
+      setSeniorVault(sv);
       setSrsDue(srs);
       setStars(st);
       setCourses(cr);
@@ -607,6 +615,7 @@ export default function App() {
   const learnSubTabs: { key: TabKey; label: string; icon: React.ReactNode }[] = [
     { key: 'learn', label: '微课与视频', icon: <BookOpen className="w-3.5 h-3.5" /> },
     { key: 'transcripts', label: '精校讲义', icon: <Mic className="w-3.5 h-3.5" /> },
+    { key: 'senior-vault', label: '学长宝典', icon: <Layers className="w-3.5 h-3.5" /> },
     { key: 'glossary', label: '双语术语', icon: <BookOpenCheck className="w-3.5 h-3.5" /> },
     { key: 'cheatsheet', label: '考前小抄', icon: <BookMarked className="w-3.5 h-3.5" /> },
   ];
@@ -624,7 +633,7 @@ export default function App() {
   };
 
   const containerMaxClass =
-    tab === 'transcripts' || tab === 'learn' || tab === 'exam' || tab === 'past-exams'
+    tab === 'transcripts' || tab === 'senior-vault' || tab === 'learn' || tab === 'exam' || tab === 'past-exams'
       ? 'max-w-[1360px]'
       : 'max-w-[1160px]';
 
@@ -1127,6 +1136,17 @@ export default function App() {
                   initialTarget={activeTranscriptTarget}
                   onOpenLesson={openLesson}
                   onPositionChange={(pos) => recordStudyPosition(pos)}
+                  onAskGpt={(payload) => setExternalAiAsk({ id: Date.now(), ...payload })}
+                  onRefresh={refreshDynamicState}
+                />
+              )}
+
+              {tab === 'senior-vault' && (
+                <SeniorVaultView
+                  data={seniorVault}
+                  initialCourse={selectedCourse}
+                  glossary={glossary}
+                  onCourseChange={(c) => handleCourseChange(c)}
                   onAskGpt={(payload) => setExternalAiAsk({ id: Date.now(), ...payload })}
                   onRefresh={refreshDynamicState}
                 />

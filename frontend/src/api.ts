@@ -16,6 +16,7 @@ import type {
   PastExamsPayload,
   Question,
   RuntimeInfo,
+  SeniorVaultData,
   SlideItem,
   SnapshotItem,
   SrsDueData,
@@ -205,6 +206,7 @@ export const api = {
   getMicroLessons: () => req<MicroLesson[]>('/api/micro-lessons'),
   getPastExams: () => req<PastExamsPayload>('/api/past-exams'),
   getCheatsheets: () => req<CheatSheetsData>('/api/cheatsheets'),
+  getSeniorVault: () => req<SeniorVaultData>('/api/senior-vault'),
   getGlossary: () => req<GlossaryTerm[]>('/api/glossary'),
   getSlides: () => req<SlideItem[]>('/api/slides'),
   getTranscripts: (course?: string, topic?: string) => {

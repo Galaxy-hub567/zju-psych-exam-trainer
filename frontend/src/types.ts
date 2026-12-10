@@ -325,6 +325,114 @@ export interface LectureDeckMeta {
   source_kind: string;
 }
 
+export interface SeniorMindmapNode {
+  id: string;
+  label: string;
+  children: SeniorMindmapNode[];
+}
+
+export interface SeniorMindmap {
+  id: string;
+  course: CourseName;
+  chapter_no: string;
+  title: string;
+  subtitle: string;
+  node_count: number;
+  tree: SeniorMindmapNode;
+}
+
+export interface SeniorFillDrill {
+  id: string;
+  num: number;
+  course: CourseName;
+  chapter: string;
+  prompt: string;
+  answer: string;
+  aliases: string[];
+  hint: string;
+}
+
+export interface SeniorDefCard {
+  id: string;
+  course: CourseName;
+  chapter: string;
+  term: string;
+  definition: string;
+  source: string;
+}
+
+export interface SeniorFormulaCard {
+  id: string;
+  category: string;
+  title: string;
+  formula: string;
+  steps: string[];
+  trap: string;
+}
+
+export interface SeniorErrataItem {
+  id: string;
+  course: CourseName;
+  source_doc: string;
+  wrong: string;
+  correct: string;
+}
+
+export interface SeniorDevTimelineItem {
+  stage: string;
+  age: string;
+  piaget: string;
+  erikson: string;
+  language: string;
+  social: string;
+  exam_key: string;
+}
+
+export interface SeniorGuideChapter {
+  id: string;
+  title: string;
+  sections: {
+    id: string;
+    heading: string;
+    points: string[];
+  }[];
+}
+
+export interface SeniorGuide {
+  id: string;
+  course: CourseName;
+  title: string;
+  author: string;
+  badge: string;
+  why_pick: string;
+  chapter_count: number;
+  point_count: number;
+  chapters: SeniorGuideChapter[];
+}
+
+export interface SeniorVaultData {
+  schema_version: number;
+  curated_index: Record<
+    string,
+    {
+      verdict: string;
+      must_use: { name: string; role: string; reason: string }[];
+      skip_or_secondary: string[];
+    }
+  >;
+  errata: SeniorErrataItem[];
+  mindmaps: SeniorMindmap[];
+  dev_timeline: SeniorDevTimelineItem[];
+  fill_drills: SeniorFillDrill[];
+  def_cards: SeniorDefCard[];
+  formula_cards: SeniorFormulaCard[];
+  scale_matrix: {
+    classic_attitude_scales: { name: string; level: string; method: string; key_feature: string }[];
+    major_tests: { name: string; domain: string; core: string; exam_tip: string }[];
+  };
+  guides: SeniorGuide[];
+}
+
 export interface TranscriptSearchHit {
   id: string;
   course: CourseName;

@@ -889,6 +889,16 @@ class TrainerBackendTest(unittest.TestCase):
         finally:
             trainer_app.USER_DATA_DIR = orig_user_dir
 
+    def test_18_senior_vault_endpoint(self) -> None:
+        sc, sv = self._req("GET", "/api/senior-vault")
+        self.assertEqual(sc, 200)
+        self.assertEqual(len(sv.get("mindmaps") or []), 14)
+        self.assertEqual(len(sv.get("fill_drills") or []), 131)
+        self.assertGreaterEqual(len(sv.get("def_cards") or []), 200)
+        self.assertGreaterEqual(len(sv.get("formula_cards") or []), 8)
+        self.assertEqual(len(sv.get("guides") or []), 4)
+        self.assertGreaterEqual(len(sv.get("errata") or []), 5)
+
 
 if __name__ == "__main__":
     unittest.main()
