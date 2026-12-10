@@ -302,3 +302,50 @@ def save_uploaded_deck(
         "pages": pages,
         "source_kind": "custom",
     }
+
+
+_SENIOR_DOC_LABELS: dict[str, str] = {
+    "guide-psy-note13": "《心理测量》13 页考前速通核心笔记（原版含 37 图）.pdf",
+    "guide-psy-rv": "猹猹《心理测量-2022-RV》（47 页原版）.pdf",
+    "guide-dev-outline": "金楠、周边《发展心理学课程提纲》（73 页原版）.pdf",
+    "guide-cog-rv": "猹猹《认知心理学-2022-RV》（82 页原版）.pdf",
+    "dev-defs-cha": "2022 查一畅《发展心理学名词解释》（13 页原版）.pdf",
+}
+
+_SENIOR_PAGECOUNT_CACHE: dict[str, tuple[int, int]] = {}
+
+
+def resolve_senior_doc(doc_id: str, user_data_dir: Path, data_dir: Path) -> dict[str, Any] | None:
+    """Resolve an original senior study PDF for on-demand HD WebP page rendering."""
+    safe = _safe_id(doc_id)
+    if safe not in _SENIOR_DOC_LABELS or fitz is None:
+        return None
+    candidates = [
+        user_data_dir / "senior_docs" / f"{safe}.pdf",
+        data_dir / "senior_docs" / f"{safe}.pdf",
+    ]
+    pdf_path = next((p for p in candidates if p.is_file()), None)
+    if pdf_path is None:
+        return None
+    try:
+        mtime = pdf_path.stat().st_mtime_ns
+    except OSError:
+        return None
+    key = str(pdf_path.resolve())
+    cached = _SENIOR_PAGECOUNT_CACHE.get(key)
+    if cached and cached[0] == mtime:
+        page_count = cached[1]
+    else:
+        doc = fitz.open(pdf_path)
+        try:
+            page_count = len(doc)
+        finally:
+            doc.close()
+        _SENIOR_PAGECOUNT_CACHE[key] = (mtime, page_count)
+    return {
+        "available": True,
+        "doc_id": safe,
+        "filename": _SENIOR_DOC_LABELS[safe],
+        "pdf_path": pdf_path,
+        "page_count": page_count,
+    }

@@ -388,13 +388,29 @@ export interface SeniorDevTimelineItem {
   exam_key: string;
 }
 
+export interface SeniorGuideItem {
+  id: string;
+  level: number;
+  kind: 'group' | 'subhead' | 'item' | 'subitem' | 'note';
+  marker: string;
+  lead: string;
+  body: string;
+  text: string;
+  page: number;
+}
+
 export interface SeniorGuideChapter {
   id: string;
   title: string;
+  page_start?: number;
+  page_end?: number;
   sections: {
     id: string;
     heading: string;
+    page_start?: number;
+    page_end?: number;
     points: string[];
+    items?: SeniorGuideItem[];
   }[];
 }
 
@@ -405,9 +421,18 @@ export interface SeniorGuide {
   author: string;
   badge: string;
   why_pick: string;
+  pdf_doc_id?: string;
+  pdf_page_count?: number;
   chapter_count: number;
   point_count: number;
   chapters: SeniorGuideChapter[];
+}
+
+export interface SeniorDocMeta {
+  available: boolean;
+  doc_id: string;
+  filename: string;
+  page_count: number;
 }
 
 export interface SeniorVaultData {

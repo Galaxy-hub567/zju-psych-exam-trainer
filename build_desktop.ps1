@@ -55,6 +55,7 @@ try {
         "--add-data", "$Root\data\generated_videos.json;data",
         "--add-data", "$Root\data\lecture_transcripts.json;data",
         "--add-data", "$Root\data\senior_vault.json;data",
+        "--add-data", "$Root\data\senior_docs;data\senior_docs",
         "--add-data", "$Root\static;static",
         "--add-data", "$Root\assets\icon.ico;assets",
         "--add-data", "D:\AntigravityProjects\.tts-models\matcha-icefall-zh-baker;tts_models\matcha-icefall-zh-baker",

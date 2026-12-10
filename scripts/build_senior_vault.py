@@ -366,6 +366,221 @@ def parse_dev_fill_drills() -> list[dict[str, Any]]:
     return drills
 
 
+def clean_pdf_paged_lines(raw: str) -> list[tuple[int, int, str, bool]]:
+    """Return list of (page_no, raw_indent, stripped_text, blank_before) with PDFKit bullet normalization."""
+    text = normalize_cjk(raw).replace("\r\n", "\n")
+    out: list[tuple[int, int, str, bool]] = []
+    cur_page = 1
+    saw_blank = True
+    for ln in text.splitlines():
+        st = ln.strip()
+        if not st:
+            saw_blank = True
+            continue
+        m_page = re.match(r"^===\s*Page\s*(\d+)\s*===$", st, re.I)
+        if m_page:
+            cur_page = int(m_page.group(1))
+            continue
+        if re.match(r"^\d{1,3}$", st):
+            continue
+        raw_indent = len(ln) - len(ln.lstrip(" \t"))
+        # Normalize macOS PDFKit trailing bullets ("内容   ◦" / "内容   ▪") to leading bullets
+        m_trail_bullet = re.match(r"^(.+?)\s+([◦▪●•])$", st)
+        if m_trail_bullet:
+            b = m_trail_bullet.group(2)
+            st = f"{b} {m_trail_bullet.group(1).strip()}"
+            raw_indent = max(raw_indent, 4 if b == "◦" else 7)
+        out.append((cur_page, raw_indent, st, saw_blank))
+        saw_blank = False
+    return out
+
+
+def beautify_guide_text(text: str) -> str:
+    """Repair PDF-corrupted math formulas into KaTeX $...$ and polish dashes/spacing."""
+    s = text.strip()
+    # Clean PDF dashes between words (-- or ---) into Chinese em-dash
+    s = re.sub(r"(?<=[\u4e00-\u9fff）\)A-Za-z0-9])\s*-{2,3}\s*(?=[\u4e00-\u9fff（\(A-Za-z0-9])", "——", s)
+    # Repair known Psychometrics PDF formula drops / superscript loss
+    s = re.sub(r"SX2\s*=\s*ST2\s*\+\s*SE\s*2", r"$S_X^2 = S_T^2 + S_E^2$", s)
+    s = re.sub(r"D\s*=\s*PH\s*[−\-]\s*PL", r"$D = P_H - P_L$", s)
+    s = re.sub(r"[Δ∆]\s*=\s*13\s*\+\s*4\s*[·∙\*]\s*Z", r"$\\Delta = 13 + 4Z$", s)
+    s = re.sub(r"IQ\s*=\s*15\s*\*\s*Z\s*\+\s*100", r"$IQ = 100 + 15Z$", s)
+    s = re.sub(r"IQ\s*=\s*[（(]MA/CA[）)]\s*[×\*]\s*100", r"$IQ = \\frac{MA}{CA} \\times 100$", s)
+    s = re.sub(r"DQ\s*=\s*\(DA/CA\)\s*[∙·×\*]\s*100", r"$DQ = \\frac{DA}{CA} \\times 100$", s)
+    s = re.sub(r"T\s*=\s*50\s*\+\s*10\(X\s*[−\-]\s*Xmean\)/SD", r"$T = 50 + 10 \\cdot \\frac{X - \\bar{X}}{SD}$", s)
+    s = re.sub(r"ε\(x\)\s*=\s*x\s*[—\-]\s*x\*", r"$\\varepsilon(x) = x - x^*$", s)
+    s = re.sub(r"高低分组通过率平均值\s*P\s*=\s*（前后27%）", r"高低分组通过率平均值 $P = \\frac{P_H + P_L}{2}$（前后 27%）", s)
+    s = re.sub(r"猜测概率校正（Guilford）\s*CP\s*=$", r"猜测概率校正（Guilford）：$CP = \\frac{KP - 1}{K - 1}$", s)
+    s = re.sub(
+        r"效度始终小于信度。\s*rXX\s*=\s*rXY",
+        r"效度始终受限于信度：$r_{xy}^2 \\le r_{xx}$（即 $|r_{xy}| \\le \\sqrt{r_{xx}}$；原件此处符号缺失，以公式卡纠偏为准）",
+        s,
+    )
+    s = re.sub(
+        r"数学定义（真分数理论）：\s*S\s+→rxx（信度系数）\s+rXT（指数.*",
+        r"数学定义（真分数理论）：$r_{xx} = \\frac{S_T^2}{S_X^2}$（信度系数），$r_{XT} = \\sqrt{r_{xx}}$（信度指数）",
+        s,
+    )
+    s = s.replace("潜在特质(θ)", r"潜在特质 ($\theta$)")
+    s = re.sub(r"克[伦隆]巴赫\s*α\s*系数", r"克隆巴赫 $\\alpha$ 系数", s)
+    s = re.sub(r"\s{3,}", "  ", s)
+    return s
+
+
+_STRUCT_MARKER_RE = re.compile(
+    r"^(?:"
+    r"[①②③④⑤⑥⑦⑧⑨⑩•◦●▪\*]|"
+    r"-\s*[\u4e00-\u9fffA-Za-z]|"
+    r"\(\d+\)|（\d+）|（[一二三四五六七八九十]+）|"
+    r"[a-zA-Z][、\.．]\s*|"
+    r"\d+[\.、]\s*[^\d]|"
+    r"(?:优点|缺点|不足|局限|注意|注|例如|线性模型|结论|意义|特点|步骤|分类)[：:]|"
+    r"E\.g\."
+    r")"
+)
+
+_STANDALONE_SUBHEAD_RE = re.compile(r"^[\u4e00-\u9fffA-Za-z0-9（）\(\)]{2,14}[：:]$")
+
+
+def _should_merge_wrap(
+    prev_text: str,
+    prev_indent: int,
+    cur_text: str,
+    cur_indent: int,
+    blank_before: bool,
+    style: str,
+) -> bool:
+    if not prev_text or not cur_text:
+        return False
+    # For indented RV outlines, NEVER merge lines at different indentation levels!
+    if style == "rv" and (blank_before or abs(cur_indent - prev_indent) > 1):
+        return False
+    # Priority 1: Previous line ended with a tiny 1-6 char stub right after sentence punctuation ("纯正值。操作" + "定义：...")
+    if not blank_before and re.search(r"[。！？；][^\s。！？；：]{1,6}$", prev_text) and not re.match(r"^[①②③④⑤⑥⑦⑧⑨⑩•◦●▪（(]", cur_text):
+        return True
+    # Never merge if next line clearly starts a structural marker
+    if _STRUCT_MARKER_RE.match(cur_text):
+        return False
+    # Previous line ended with explicit terminal punctuation -> do not merge
+    if prev_text.endswith(("。", "！", "？", "；", "：", ":")):
+        return False
+    # Standalone clean subheading ("误差的来源：") stays separate unless prev ended with dangling connector ("误差的")
+    if _STANDALONE_SUBHEAD_RE.match(cur_text):
+        if prev_text.endswith(("的", "之", "与", "和", "或", "及", "其", "为", "是", "对", "在", "于")):
+            return True
+        return False
+    # Mid-clause dangling punctuation or connector
+    if prev_text.endswith(("，", ",", "、", "（", "(", "“", '"', "+", "=", "的", "之", "与", "和", "或")):
+        return True
+    # RV / indented guides: ONLY merge genuine right-margin wraps (prev >= 38 chars & next does not start a new "概念：" item)
+    if style == "rv":
+        if (
+            not blank_before
+            and abs(cur_indent - prev_indent) <= 1
+            and len(prev_text) >= 38
+            and not re.match(r"^[^：:。，]{2,22}[：:]", cur_text)
+        ):
+            return True
+    else:
+        if not blank_before and len(prev_text) >= 36 and not re.match(r"^[^：:。，]{2,20}[：:]", cur_text):
+            return True
+    return False
+
+
+def _split_lead_body(text: str) -> tuple[str, str]:
+    """Split '概念名：解释内容' or '概念名——解释内容' into (lead, body) for scannable bold labels."""
+    # Prefer colon if inside first 26 chars and outside unbalanced parens
+    for sep in ("：", ":", "——"):
+        idx = text.find(sep)
+        if 1 < idx <= 26 and idx + len(sep) < len(text) - 1:
+            lead = text[:idx].strip()
+            # Avoid splitting inside parentheses
+            if lead.count("（") != lead.count("）") or lead.count("(") != lead.count(")"):
+                continue
+            body = text[idx + len(sep) :].strip()
+            if body and not lead.endswith(("。", "，", "；")):
+                return lead, body
+    return "", text
+
+
+def _classify_guide_line(
+    text: str,
+    indent: int,
+    style: str,
+    min_indent: int,
+    item_id: str,
+    page: int,
+) -> dict[str, Any]:
+    clean = beautify_guide_text(text)
+    level = 1
+    kind = "item"
+    marker = ""
+    rest = clean
+
+    if style == "note13":
+        m_grp = re.match(r"^([（(](?:\d+|[一二三四五六七八九十]+)[）)])\s*(.+)$", clean)
+        m_abc = re.match(r"^([a-zA-Z])[、\.．]\s*(.+)$", clean)
+        m_cir = re.match(r"^([①②③④⑤⑥⑦⑧⑨⑩])\s*(.+)$", clean)
+        m_num = re.match(r"^(\d{1,2})\s+([\u4e00-\u9fffA-Za-z].+)$", clean)
+        m_dash = re.match(r"^[-•◦▪]\s*(.+)$", clean)
+        if m_grp:
+            level, kind, marker, rest = 0, "group", m_grp.group(1), m_grp.group(2).strip()
+        elif m_abc:
+            level, kind, marker, rest = 1, "subhead", m_abc.group(1).lower(), m_abc.group(2).strip()
+        elif _STANDALONE_SUBHEAD_RE.match(clean):
+            level, kind, marker, rest = 1, "subhead", "", clean.rstrip("：:")
+        elif m_cir:
+            level, kind, marker, rest = 2, "item", m_cir.group(1), m_cir.group(2).strip()
+        elif m_num and indent >= 3:
+            level, kind, marker, rest = 2, "subitem", m_num.group(1), m_num.group(2).strip()
+        elif m_dash:
+            level, kind, marker, rest = 2, "subitem", "•", m_dash.group(1).strip()
+        else:
+            level, kind, marker, rest = 1, "note", "", clean
+    elif style == "outline":
+        m_grp = re.match(r"^([（(](?:[一二三四五六七八九十]+|\d+)[）)])\s*(.+)$", clean)
+        m_c = re.match(r"^[◦•]\s*(.+)$", clean)
+        m_sq = re.match(r"^[▪■]\s*(.+)$", clean)
+        m_cir = re.match(r"^([①②③④⑤⑥⑦⑧⑨⑩])\s*(.+)$", clean)
+        if m_grp:
+            level, kind, marker, rest = 0, "group", m_grp.group(1), m_grp.group(2).strip()
+        elif m_c:
+            level, kind, marker, rest = 1, "item", "◦", m_c.group(1).strip()
+        elif m_sq:
+            level, kind, marker, rest = 2, "subitem", "▪", m_sq.group(1).strip()
+        elif m_cir:
+            level, kind, marker, rest = 2, "item", m_cir.group(1), m_cir.group(2).strip()
+        elif indent <= 2 and len(clean) <= 26 and not clean.endswith(("。", "！", "？")):
+            level, kind, marker, rest = 0, "group", "", clean
+        else:
+            level, kind, marker, rest = 2, "note", "", clean
+    else:  # rv (indented outline from 猹猹 2022-RV)
+        rel = max(0, indent - min_indent)
+        m_cir = re.match(r"^([①②③④⑤⑥⑦⑧⑨⑩])\s*(.+)$", clean)
+        if m_cir:
+            level, kind, marker, rest = 2, "item", m_cir.group(1), m_cir.group(2).strip()
+        elif rel <= 1 and len(clean) <= 34 and not clean.endswith(("。", "！", "？")):
+            level, kind, marker, rest = 0, "group", "", clean
+        elif rel <= 4:
+            level, kind, marker, rest = 1, "item", "•", clean
+        elif rel <= 7:
+            level, kind, marker, rest = 2, "subitem", "◦", clean
+        else:
+            level, kind, marker, rest = 3, "note", "", clean
+
+    lead, body = ("", rest) if kind == "group" else _split_lead_body(rest)
+    return {
+        "id": item_id,
+        "level": level,
+        "kind": kind,
+        "marker": marker,
+        "lead": lead,
+        "body": body,
+        "text": clean,
+        "page": page,
+    }
+
+
 def parse_numbered_guide(
     path: Path,
     guide_id: str,
@@ -377,8 +592,11 @@ def parse_numbered_guide(
     chapter_re: str,
     sub_re: str,
     skip_until_re: str | None = None,
+    style: str = "rv",
+    pdf_doc_id: str = "",
+    pdf_page_count: int = 0,
 ) -> dict[str, Any]:
-    lines = clean_pdf_lines(path.read_text(encoding="utf-8", errors="ignore"))
+    raw_lines = clean_pdf_paged_lines(path.read_text(encoding="utf-8", errors="ignore"))
     chapters: list[dict[str, Any]] = []
     cur_ch: dict[str, Any] | None = None
     cur_sec: dict[str, Any] | None = None
@@ -387,32 +605,43 @@ def parse_numbered_guide(
     def flush_sec() -> None:
         nonlocal cur_sec
         if cur_ch is not None and cur_sec is not None:
-            # Join clean paragraphs while preserving bullet structure
-            cleaned_items: list[str] = []
-            for raw_l in cur_sec["_lines"]:
-                s = raw_l.strip()
+            # 1. Smart PDF wrap merge
+            merged: list[tuple[int, int, str]] = []  # (page, indent, text)
+            for pg, ind, s, blank_before in cur_sec["_lines"]:
                 if not s:
                     continue
-                is_new_bullet = bool(
-                    re.match(r"^(?:[①②③④⑤⑥⑦⑧⑨⑩•◦●▪\-*]|\(\d+\)|（\d+）|\d+[\.、]|[a-zA-Z]\.|注[：:]|注意[：:]|例如[：:])", s)
-                )
-                has_colon_head = bool(re.match(r"^[^：:。，]{2,22}[：:]", s))
-                if cleaned_items and not is_new_bullet and not has_colon_head and len(cleaned_items[-1]) < 160 and not cleaned_items[-1].endswith(("。", "！", "？", "；", "）", ")", "：", ":")):
-                    cleaned_items[-1] = cleaned_items[-1] + s
+                if merged and _should_merge_wrap(merged[-1][2], merged[-1][1], s, ind, blank_before, style):
+                    prev_pg, prev_ind, prev_s = merged[-1]
+                    joiner = " " if (prev_s[-1].isascii() and prev_s[-1].isalnum() and s[0].isascii() and s[0].isalnum()) else ""
+                    combined = prev_s + joiner + s
+                    # Split trailing glued subheading like "...测量值与实际值的差异。误差的种类："
+                    m_tail_head = re.match(r"^(.+[。！？])([\u4e00-\u9fffA-Za-z0-9（）\(\)]{2,12}[：:])$", combined)
+                    if m_tail_head:
+                        merged[-1] = (prev_pg, prev_ind, m_tail_head.group(1).strip())
+                        merged.append((pg, prev_ind, m_tail_head.group(2).strip()))
+                    else:
+                        merged[-1] = (prev_pg, prev_ind, combined)
                 else:
-                    cleaned_items.append(s)
-            if cleaned_items:
+                    merged.append((pg, ind, s))
+
+            if merged:
+                min_ind = min(ind for _, ind, _ in merged)
+                sec_id = f"{guide_id}-s{len(chapters)}_{len(cur_ch['sections'])}"
+                items: list[dict[str, Any]] = []
+                for idx, (pg, ind, txt) in enumerate(merged[:65]):
+                    items.append(_classify_guide_line(txt, ind, style, min_ind, f"{sec_id}-i{idx}", pg))
+                pages = [it["page"] for it in items if it.get("page")]
                 cur_ch["sections"].append({
-                    "id": f"{guide_id}-s{len(chapters)}_{len(cur_ch['sections'])}",
+                    "id": sec_id,
                     "heading": cur_sec["heading"],
-                    "points": cleaned_items[:45],
+                    "page_start": min(pages) if pages else cur_sec.get("page_start", 1),
+                    "page_end": max(pages) if pages else cur_sec.get("page_start", 1),
+                    "points": [it["text"] for it in items],
+                    "items": items,
                 })
         cur_sec = None
 
-    for ln in lines:
-        st = ln.strip()
-        if not st:
-            continue
+    for pg, ind, st, blank_before in raw_lines:
         if not started:
             if skip_until_re and re.match(skip_until_re, st):
                 started = True
@@ -420,25 +649,29 @@ def parse_numbered_guide(
                 continue
         if re.match(chapter_re, st) and len(st) <= 44:
             flush_sec()
-            cur_ch = {"id": f"{guide_id}-c{len(chapters) + 1}", "title": st, "sections": []}
+            cur_ch = {"id": f"{guide_id}-c{len(chapters) + 1}", "title": st, "page_start": pg, "page_end": pg, "sections": []}
             chapters.append(cur_ch)
-            cur_sec = {"heading": "核心要点", "_lines": []}
+            cur_sec = {"heading": "核心要点", "page_start": pg, "_lines": []}
             continue
         if cur_ch is not None and re.match(sub_re, st) and len(st) <= 56:
             flush_sec()
-            cur_sec = {"heading": st, "_lines": []}
+            cur_sec = {"heading": st, "page_start": pg, "_lines": []}
             continue
         if cur_ch is None:
-            cur_ch = {"id": f"{guide_id}-c1", "title": "总览与导论", "sections": []}
+            cur_ch = {"id": f"{guide_id}-c1", "title": "总览与导论", "page_start": pg, "page_end": pg, "sections": []}
             chapters.append(cur_ch)
-            cur_sec = {"heading": "核心要点", "_lines": []}
+            cur_sec = {"heading": "核心要点", "page_start": pg, "_lines": []}
         if cur_sec is None:
-            cur_sec = {"heading": "核心要点", "_lines": []}
-        cur_sec["_lines"].append(st)
+            cur_sec = {"heading": "核心要点", "page_start": pg, "_lines": []}
+        cur_sec["_lines"].append((pg, ind, st, blank_before))
 
     flush_sec()
-    # Filter empty chapters (e.g. TOC pages in RV PDFs)
     real_chapters = [c for c in chapters if sum(len(s["points"]) for s in c["sections"]) >= 2]
+    for ch in real_chapters:
+        ch_pages = [s["page_start"] for s in ch["sections"] if s.get("page_start")] + [s["page_end"] for s in ch["sections"] if s.get("page_end")]
+        if ch_pages:
+            ch["page_start"] = min(ch_pages)
+            ch["page_end"] = max(ch_pages)
     total_points = sum(sum(len(s["points"]) for s in c["sections"]) for c in real_chapters)
     return {
         "id": guide_id,
@@ -447,6 +680,8 @@ def parse_numbered_guide(
         "author": author,
         "badge": badge,
         "why_pick": why_pick,
+        "pdf_doc_id": pdf_doc_id,
+        "pdf_page_count": pdf_page_count,
         "chapter_count": len(real_chapters),
         "point_count": total_points,
         "chapters": real_chapters,
@@ -709,7 +944,7 @@ def main() -> None:
     dev_defs = parse_dev_def_cards()
     dev_fills = parse_dev_fill_drills()
 
-    # Parse 4 heavyweight curated senior guides cleanly with Kangxi radical normalization
+    # Parse 4 heavyweight curated senior guides cleanly with wrap-merging, hierarchy & PDF page sync
     guides = [
         parse_numbered_guide(
             TEXT_DIR / "认知心理学" / "资料" / "认知心理学-2022-RV.pdf.txt",
@@ -722,6 +957,9 @@ def main() -> None:
             chapter_re=r"^\d{1,2}\s+[A-Z\u4e00-\u9fff].+$",
             sub_re=r"^\d{1,2}\.\d+(?:\.\d+)?\s+.+$",
             skip_until_re=r"^1\s+Introduction\s+to\s+Cognitive",
+            style="rv",
+            pdf_doc_id="guide-cog-rv",
+            pdf_page_count=82,
         ),
         parse_numbered_guide(
             TEXT_DIR / "发展心理学" / "资料" / "金楠、周边_发展心理学_课程提纲.pdf.txt",
@@ -732,30 +970,39 @@ def main() -> None:
             badge="核心王牌 · 教材细节点补齐",
             why_pick="把课堂没展开的年龄节点、感知觉、智力、性别角色与家庭教养细节一网打尽。",
             chapter_re=r"^(?:第[一二三四五六七八九十\d]+章|[一二三四五六七八九十]+、).+$",
-            sub_re=r"^(?:（[一二三四五六七八九十]+）|\d+[\.、]\s*[^\d]).+$",
+            sub_re=r"^(?:第[一二三四五六七八九十\d]+节|（[一二三四五六七八九十]+）|\d+[\.、]\s*[^\d]).+$",
+            style="outline",
+            pdf_doc_id="guide-dev-outline",
+            pdf_page_count=73,
         ),
         parse_numbered_guide(
             TEXT_DIR / "心理测量" / "笔记.pdf.txt",
             guide_id="guide-psy-note13",
             course="心理测量",
             title="《心理测量》13 页考前速通核心笔记",
-            author="历年高分学长（考前 2 小时通刷版）",
+            author="历年高分学长（含 37 张原版公式图解）",
             badge="核心王牌 · 极简骨架",
-            why_pick="高密度浓缩核心概念、公式与测验分类，适合考前快速过一遍全书框架。",
+            why_pick="高密度浓缩核心概念、公式与测验分类，支持一键切原版 PDF 查看 37 张原图与公式。",
             chapter_re=r"^第[一二三四五六七八九十\d]+章.*$",
             sub_re=r"^\d+[、\.].+$",
+            style="note13",
+            pdf_doc_id="guide-psy-note13",
+            pdf_page_count=13,
         ),
         parse_numbered_guide(
             TEXT_DIR / "心理测量" / "心理测量-2022-RV.pdf.txt",
             guide_id="guide-psy-rv",
             course="心理测量",
             title="猹猹《心理测量-2022-RV》全章深度精编",
-            author="猹猹（2023.1 · 6.1 万字清洗版）",
+            author="猹猹（2023.1 · 47 页原版清洗）",
             badge="核心王牌 · 深度论述弹药库",
             why_pick="与认知 RV 同源出品，五大经典量表、信效度推导、智力/人格测验及测量反思极全。",
             chapter_re=r"^\d{1,2}\s+[\u4e00-\u9fffA-Za-z].+$",
             sub_re=r"^\d{1,2}\.\d+(?:\.\d+)?\s+.+$",
             skip_until_re=r"^1\s+心理与教育测量概述",
+            style="rv",
+            pdf_doc_id="guide-psy-rv",
+            pdf_page_count=47,
         ),
     ]
 
@@ -773,7 +1020,7 @@ def main() -> None:
                 g["point_count"] = sum(sum(len(s["points"]) for s in c["sections"]) for c in g["chapters"])
 
     payload = {
-        "schema_version": 1,
+        "schema_version": 2,
         "curated_index": build_curated_index(),
         "errata": build_errata(),
         "mindmaps": mindmaps,
@@ -785,7 +1032,7 @@ def main() -> None:
         "guides": guides,
     }
 
-    text = json.dumps(payload, ensure_ascii=False, indent=2)
+    text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
     OUT_JSON.write_text(text, encoding="utf-8")
 
     print(f"BUILT {OUT_JSON} ({len(text)/1024:.1f} KB)")

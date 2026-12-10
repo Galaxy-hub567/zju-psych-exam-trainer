@@ -892,12 +892,35 @@ class TrainerBackendTest(unittest.TestCase):
     def test_18_senior_vault_endpoint(self) -> None:
         sc, sv = self._req("GET", "/api/senior-vault")
         self.assertEqual(sc, 200)
+        self.assertGreaterEqual(sv.get("schema_version", 0), 2)
         self.assertEqual(len(sv.get("mindmaps") or []), 14)
         self.assertEqual(len(sv.get("fill_drills") or []), 131)
         self.assertGreaterEqual(len(sv.get("def_cards") or []), 200)
         self.assertGreaterEqual(len(sv.get("formula_cards") or []), 8)
         self.assertEqual(len(sv.get("guides") or []), 4)
         self.assertGreaterEqual(len(sv.get("errata") or []), 5)
+
+        # Verify smart wrap-merging, structured hierarchy & KaTeX repair in Note13 Ch3
+        note13 = next(g for g in sv["guides"] if g["id"] == "guide-psy-note13")
+        self.assertEqual(note13.get("pdf_doc_id"), "guide-psy-note13")
+        ch3 = next(c for c in note13["chapters"] if "第三章" in c["title"])
+        self.assertGreaterEqual(ch3.get("page_start", 0), 2)
+        ch3_items = ch3["sections"][0].get("items") or []
+        self.assertTrue(any(it.get("kind") == "group" for it in ch3_items))
+        self.assertTrue(any("操作定义：无数次测量结果的平均值" in it.get("body", "") for it in ch3_items))
+        self.assertTrue(any("S_X^2 = S_T^2 + S_E^2" in it.get("body", "") for it in ch3_items))
+
+        # Verify on-demand HD WebP PDF page rendering for original senior PDFs
+        sc_m, meta = self._req("GET", "/api/senior-doc/meta?doc_id=guide-psy-note13")
+        self.assertEqual(sc_m, 200)
+        self.assertTrue(meta["available"])
+        self.assertEqual(meta["page_count"], 13)
+        with urllib.request.urlopen(
+            f"{self.base_url}/api/senior-doc/page?doc_id=guide-psy-note13&page=3&w=hd", timeout=15
+        ) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertIn(resp.headers.get("Content-Type", ""), ("image/webp", "image/jpeg"))
+            self.assertGreater(len(resp.read()), 2000)
 
 
 if __name__ == "__main__":

@@ -16,6 +16,7 @@ import type {
   PastExamsPayload,
   Question,
   RuntimeInfo,
+  SeniorDocMeta,
   SeniorVaultData,
   SlideItem,
   SnapshotItem,
@@ -207,6 +208,10 @@ export const api = {
   getPastExams: () => req<PastExamsPayload>('/api/past-exams'),
   getCheatsheets: () => req<CheatSheetsData>('/api/cheatsheets'),
   getSeniorVault: () => req<SeniorVaultData>('/api/senior-vault'),
+  getSeniorDocMeta: (docId: string) =>
+    req<SeniorDocMeta>(`/api/senior-doc/meta?doc_id=${encodeURIComponent(docId)}`),
+  getSeniorDocPageUrl: (docId: string, page: number, quality: 'thumb' | 'hd' = 'hd') =>
+    `/api/senior-doc/page?doc_id=${encodeURIComponent(docId)}&page=${page}&w=${quality}`,
   getGlossary: () => req<GlossaryTerm[]>('/api/glossary'),
   getSlides: () => req<SlideItem[]>('/api/slides'),
   getTranscripts: (course?: string, topic?: string) => {

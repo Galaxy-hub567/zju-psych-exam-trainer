@@ -1549,6 +1549,56 @@ class TrainerHandler(BaseHTTPRequestHandler):
             data = json.loads(sv_file.read_text(encoding="utf-8")) if sv_file.exists() else {}
             return self._send_json(200, data)
 
+        if path == "/api/senior-doc/meta":
+            doc_id = (qs.get("doc_id") or [""])[0].strip()
+            if not doc_id:
+                return self._send_json(400, {"error": "缺少文档 ID"})
+            meta = deck_engine.resolve_senior_doc(doc_id, USER_DATA_DIR, DATA_DIR)
+            if not meta:
+                return self._send_json(200, {
+                    "available": False,
+                    "doc_id": doc_id,
+                    "filename": "",
+                    "page_count": 0,
+                })
+            return self._send_json(200, {
+                "available": True,
+                "doc_id": meta["doc_id"],
+                "filename": meta["filename"],
+                "page_count": meta["page_count"],
+            })
+
+        if path == "/api/senior-doc/page":
+            doc_id = (qs.get("doc_id") or [""])[0].strip()
+            p_str = (qs.get("page") or ["1"])[0].strip()
+            quality = (qs.get("w") or ["hd"])[0].strip().lower()
+            try:
+                page_no = int(p_str)
+            except ValueError:
+                return self._send_json(400, {"error": "页码必须为整数"})
+            meta = deck_engine.resolve_senior_doc(doc_id, USER_DATA_DIR, DATA_DIR)
+            if not meta:
+                return self._send_json(404, {"error": "未找到对应的学长原版 PDF"})
+            try:
+                img_bytes, mime = deck_engine.render_slide_image(
+                    tid=f"senior_{meta['doc_id']}",
+                    pdf_path=meta["pdf_path"],
+                    page_no=page_no,
+                    quality=quality,
+                    user_data_dir=USER_DATA_DIR,
+                )
+            except ValueError as exc:
+                return self._send_json(404, {"error": str(exc)})
+            except Exception as exc:
+                return self._send_json(500, {"error": f"学长原件页渲染失败：{exc}"})
+            self.send_response(200)
+            self.send_header("Content-Type", mime)
+            self.send_header("Content-Length", str(len(img_bytes)))
+            self.send_header("Cache-Control", "public, max-age=86400")
+            self.end_headers()
+            self.wfile.write(img_bytes)
+            return
+
         if path == "/api/transcripts":
             course = (qs.get("course") or [""])[0].strip()
             topic = (qs.get("topic") or [""])[0].strip()

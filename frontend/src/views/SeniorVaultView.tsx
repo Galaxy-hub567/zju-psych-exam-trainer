@@ -9,6 +9,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Columns2,
   Compass,
   Eye,
   EyeOff,
@@ -17,6 +18,7 @@ import {
   HelpCircle,
   Layers,
   ListChecks,
+  Maximize2,
   Network,
   PlusCircle,
   RotateCcw,
@@ -27,6 +29,8 @@ import {
   Table2,
   X,
   XCircle,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import { api } from '../api';
 import { MathText } from '../components/MathText';
@@ -36,9 +40,11 @@ import type {
   CourseName,
   GlossaryTerm,
   SeniorDefCard,
+  SeniorDocMeta,
   SeniorFillDrill,
   SeniorFormulaCard,
   SeniorGuide,
+  SeniorGuideItem,
   SeniorMindmap,
   SeniorMindmapNode,
   SeniorVaultData,
@@ -286,7 +292,300 @@ function collectAllOpenIds(root: SeniorMindmapNode): Set<string> {
   return set;
 }
 
-/* ==================== Reusable Senior Guide Reader (Cloze + Search + AI) ==================== */
+/* ==================== On-Demand HD Original Senior PDF Viewer ==================== */
+interface SeniorPdfPaneProps {
+  docId: string;
+  page: number;
+  onPageChange: (p: number) => void;
+  chapterPageStart?: number;
+  chapterTitle?: string;
+  compact?: boolean;
+}
+
+const SeniorPdfPane: React.FC<SeniorPdfPaneProps> = ({
+  docId,
+  page,
+  onPageChange,
+  chapterPageStart,
+  chapterTitle,
+  compact = false,
+}) => {
+  const [meta, setMeta] = useState<SeniorDocMeta | null>(null);
+  const [loadingMeta, setLoadingMeta] = useState(true);
+  const [imgLoaded, setImgLoaded] = useState(false);
+  const [imgError, setImgError] = useState(false);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [zoom, setZoom] = useState(1);
+
+  useEffect(() => {
+    let alive = true;
+    setLoadingMeta(true);
+    api
+      .getSeniorDocMeta(docId)
+      .then((m) => {
+        if (alive) {
+          setMeta(m);
+          setLoadingMeta(false);
+        }
+      })
+      .catch(() => {
+        if (alive) {
+          setMeta({ available: false, doc_id: docId, filename: '', page_count: 0 });
+          setLoadingMeta(false);
+        }
+      });
+    return () => {
+      alive = false;
+    };
+  }, [docId]);
+
+  const totalPages = meta?.page_count || 0;
+  const safePage = totalPages > 0 ? Math.min(Math.max(1, page), totalPages) : 1;
+
+  useEffect(() => {
+    setImgLoaded(false);
+    setImgError(false);
+  }, [docId, safePage]);
+
+  useEffect(() => {
+    if (!lightboxOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLightboxOpen(false);
+      else if (e.key === 'ArrowLeft' && safePage > 1) onPageChange(safePage - 1);
+      else if (e.key === 'ArrowRight' && safePage < totalPages) onPageChange(safePage + 1);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [lightboxOpen, safePage, totalPages, onPageChange]);
+
+  if (loadingMeta) {
+    return (
+      <div className="rounded-[10px] border border-[var(--divider)] bg-[var(--surface)] p-8 text-center text-xs text-[var(--text-muted)]">
+        正在载入学长原版 PDF 索引…
+      </div>
+    );
+  }
+
+  if (!meta?.available || totalPages <= 0) {
+    return (
+      <div className="rounded-[10px] border border-[var(--divider)] bg-[var(--surface)] p-8 text-center space-y-2">
+        <FileText className="w-7 h-7 mx-auto text-[var(--text-muted)]" />
+        <div className="text-sm font-semibold text-[var(--text)]">当前环境未找到此份原版 PDF 文件</div>
+        <div className="text-xs text-[var(--text-muted)]">
+          桌面离线版默认内置全部学长原件 PDF；云端精简版保留结构化卡片笔记，可随时切回左侧精编笔记阅读。
+        </div>
+      </div>
+    );
+  }
+
+  const pageUrl = api.getSeniorDocPageUrl(docId, safePage, 'hd');
+  const thumbStart = Math.max(1, Math.min(safePage - 3, Math.max(1, totalPages - 6)));
+  const thumbEnd = Math.min(totalPages, thumbStart + 6);
+  const thumbPages: number[] = [];
+  for (let i = thumbStart; i <= thumbEnd; i++) thumbPages.push(i);
+
+  return (
+    <div className="rounded-[10px] border border-[var(--divider)] bg-[var(--surface)] overflow-hidden flex flex-col">
+      {/* Toolbar */}
+      <div className="px-3.5 py-2.5 bg-[var(--bg-soft)] border-b border-[var(--divider)] flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0">
+          <div className="text-xs font-bold text-[var(--text)] truncate" title={meta.filename}>
+            📄 {meta.filename}
+          </div>
+          {chapterPageStart && (
+            <div className="text-[11px] text-[var(--text-muted)]">
+              当前章节对应原件第 {chapterPageStart} 页起
+            </div>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          {chapterPageStart && safePage !== chapterPageStart && (
+            <button
+              type="button"
+              onClick={() => onPageChange(chapterPageStart)}
+              className="h-7 px-2 rounded-[6px] border border-[var(--action)] bg-[var(--action-subtle)] text-[11px] font-semibold text-[var(--action)] cursor-pointer"
+              title={chapterTitle ? `跳回《${chapterTitle}》所在原件页` : '跳回当前章节起始页'}
+            >
+              回本章 P.{chapterPageStart}
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={safePage <= 1}
+            onClick={() => onPageChange(safePage - 1)}
+            aria-label="上一页"
+            className="h-7 w-7 rounded-[6px] border border-[var(--divider)] bg-[var(--surface)] text-[var(--text)] disabled:opacity-35 inline-flex items-center justify-center cursor-pointer"
+          >
+            <ChevronLeft className="w-3.5 h-3.5" />
+          </button>
+          <select
+            aria-label="跳转 PDF 页码"
+            value={safePage}
+            onChange={(e) => onPageChange(Number(e.target.value))}
+            className="h-7 px-2 rounded-[6px] border border-[var(--divider)] bg-[var(--surface)] text-xs font-mono text-[var(--text)] cursor-pointer"
+          >
+            {Array.from({ length: totalPages }, (_, i) => i + 1).map((p) => (
+              <option key={p} value={p}>
+                P.{p} / {totalPages}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            disabled={safePage >= totalPages}
+            onClick={() => onPageChange(safePage + 1)}
+            aria-label="下一页"
+            className="h-7 w-7 rounded-[6px] border border-[var(--divider)] bg-[var(--surface)] text-[var(--text)] disabled:opacity-35 inline-flex items-center justify-center cursor-pointer"
+          >
+            <ChevronRight className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setZoom(1);
+              setLightboxOpen(true);
+            }}
+            title="全屏高清放大查看"
+            className="h-7 px-2 rounded-[6px] border border-[var(--divider)] bg-[var(--surface)] text-xs text-[var(--text-secondary)] hover:border-[var(--action)] hover:text-[var(--action)] inline-flex items-center gap-1 cursor-pointer"
+          >
+            <Maximize2 className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">放大</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Main HD Page Canvas (Paper White Frame for 100% PDF Legibility in Light & Dark Mode) */}
+      <div
+        className={`relative bg-[var(--surface-sunken)] p-3 overflow-auto flex justify-center ${
+          compact ? 'max-h-[68vh]' : 'max-h-[76vh]'
+        }`}
+      >
+        {!imgLoaded && !imgError && (
+          <div className="absolute inset-0 flex items-center justify-center text-xs text-[var(--text-muted)] pointer-events-none">
+            正在按需高清渲染第 {safePage} 页…
+          </div>
+        )}
+        {imgError ? (
+          <div className="py-12 text-xs text-[var(--error)]">
+            第 {safePage} 页渲染失败，请重试或切换其他页码。
+          </div>
+        ) : (
+          <img
+            key={`${docId}-${safePage}`}
+            src={pageUrl}
+            alt={`${meta.filename} 第 ${safePage} 页`}
+            onLoad={() => setImgLoaded(true)}
+            onError={() => setImgError(true)}
+            onClick={() => {
+              setZoom(1);
+              setLightboxOpen(true);
+            }}
+            className={`w-full h-auto max-w-[920px] rounded-[6px] bg-white shadow-[var(--shadow-2)] border border-black/10 cursor-zoom-in transition-opacity ${
+              imgLoaded ? 'opacity-100' : 'opacity-0'
+            }`}
+          />
+        )}
+      </div>
+
+      {/* Quick Page Strip */}
+      <div className="px-3 py-2 bg-[var(--bg-soft)] border-t border-[var(--divider)] flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1 overflow-x-auto">
+          {thumbPages.map((p) => (
+            <button
+              key={p}
+              type="button"
+              onClick={() => onPageChange(p)}
+              className="px-2 py-0.5 rounded-[5px] text-[11px] font-mono tabular-nums cursor-pointer shrink-0"
+              style={
+                p === safePage
+                  ? { background: 'var(--action)', color: 'var(--on-action)', fontWeight: 700 }
+                  : { background: 'var(--surface)', color: 'var(--text-secondary)', border: '1px solid var(--divider)' }
+              }
+            >
+              P.{p}
+            </button>
+          ))}
+        </div>
+        <span className="text-[11px] text-[var(--text-muted)] shrink-0">点击图片可全屏缩放</span>
+      </div>
+
+      {/* Fullscreen Lightbox */}
+      {lightboxOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-[2px] flex flex-col p-4"
+          onClick={() => setLightboxOpen(false)}
+          role="dialog"
+          aria-modal="true"
+        >
+          <div
+            className="flex flex-wrap items-center justify-between gap-2 pb-3 text-white"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="text-xs font-semibold truncate">
+              {meta.filename} · 第 {safePage} / {totalPages} 页
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={safePage <= 1}
+                onClick={() => onPageChange(safePage - 1)}
+                className="px-2.5 py-1 rounded-[7px] bg-white/15 hover:bg-white/25 text-xs disabled:opacity-35 cursor-pointer"
+              >
+                ← 上一页
+              </button>
+              <button
+                type="button"
+                disabled={safePage >= totalPages}
+                onClick={() => onPageChange(safePage + 1)}
+                className="px-2.5 py-1 rounded-[7px] bg-white/15 hover:bg-white/25 text-xs disabled:opacity-35 cursor-pointer"
+              >
+                下一页 →
+              </button>
+              <button
+                type="button"
+                onClick={() => setZoom((z) => Math.max(0.75, +(z - 0.25).toFixed(2)))}
+                className="p-1.5 rounded-[7px] bg-white/15 hover:bg-white/25 cursor-pointer"
+                title="缩小"
+              >
+                <ZoomOut className="w-4 h-4" />
+              </button>
+              <span className="text-xs font-mono w-11 text-center">{Math.round(zoom * 100)}%</span>
+              <button
+                type="button"
+                onClick={() => setZoom((z) => Math.min(2.25, +(z + 0.25).toFixed(2)))}
+                className="p-1.5 rounded-[7px] bg-white/15 hover:bg-white/25 cursor-pointer"
+                title="放大"
+              >
+                <ZoomIn className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setLightboxOpen(false)}
+                className="px-2.5 py-1 rounded-[7px] bg-white/20 hover:bg-white/30 text-xs font-semibold cursor-pointer"
+              >
+                Esc 关闭
+              </button>
+            </div>
+          </div>
+          <div
+            className="flex-1 overflow-auto flex items-start justify-center p-2"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <img
+              src={pageUrl}
+              alt={`${meta.filename} 第 ${safePage} 页高清大图`}
+              style={{ width: `${Math.round(zoom * 900)}px`, maxWidth: 'none' }}
+              className="rounded-[8px] bg-white shadow-2xl"
+            />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+/* ==================== Reusable Senior Guide Reader (Hierarchy + Cloze + PDF Sync) ==================== */
 interface SeniorGuideReaderProps {
   guide: SeniorGuide;
   searchQuery: string;
@@ -304,12 +603,16 @@ const SeniorGuideReader: React.FC<SeniorGuideReaderProps> = ({
 }) => {
   const toast = useToast();
   const [selectedChapterId, setSelectedChapterId] = useState<string>(guide.chapters[0]?.id || '');
+  const [viewMode, setViewMode] = useState<'notes' | 'split' | 'pdf'>('notes');
+  const [pdfPage, setPdfPage] = useState<number>(guide.chapters[0]?.page_start || 1);
   const [clozeMode, setClozeMode] = useState(false);
   const [revealedKeys, setRevealedKeys] = useState<Set<string>>(new Set());
   const [addingKey, setAddingKey] = useState<string | null>(null);
 
   useEffect(() => {
-    setSelectedChapterId(guide.chapters[0]?.id || '');
+    const first = guide.chapters[0];
+    setSelectedChapterId(first?.id || '');
+    setPdfPage(first?.page_start || 1);
     setRevealedKeys(new Set());
   }, [guide.id]);
 
@@ -323,6 +626,15 @@ const SeniorGuideReader: React.FC<SeniorGuideReaderProps> = ({
         const sections = ch.sections
           .map((sec) => {
             const headHit = sec.heading.toLowerCase().includes(q);
+            if (sec.items && sec.items.length > 0) {
+              const items =
+                headHit || titleHit
+                  ? sec.items
+                  : sec.items.filter((it) => it.text.toLowerCase().includes(q));
+              return items.length > 0 || headHit
+                ? { ...sec, items, points: items.map((it) => it.text) }
+                : null;
+            }
             const pts = headHit || titleHit ? sec.points : sec.points.filter((p) => p.toLowerCase().includes(q));
             return pts.length > 0 || headHit ? { ...sec, points: pts } : null;
           })
@@ -337,6 +649,19 @@ const SeniorGuideReader: React.FC<SeniorGuideReaderProps> = ({
     return visibleChapters.find((c) => c.id === selectedChapterId) || visibleChapters[0];
   }, [visibleChapters, selectedChapterId]);
 
+  const handleSelectChapter = (ch: SeniorGuide['chapters'][number]) => {
+    setSelectedChapterId(ch.id);
+    if (ch.page_start && ch.page_start > 0) {
+      setPdfPage(ch.page_start);
+    }
+  };
+
+  const jumpToOriginalPage = (p: number) => {
+    if (!guide.pdf_doc_id || !p) return;
+    setPdfPage(p);
+    if (viewMode === 'notes') setViewMode('split');
+  };
+
   const toggleReveal = (key: string) => {
     setRevealedKeys((prev) => {
       const next = new Set(prev);
@@ -346,10 +671,11 @@ const SeniorGuideReader: React.FC<SeniorGuideReaderProps> = ({
     });
   };
 
-  const addPointToSrs = async (chapterTitle: string, secHeading: string, pt: string, key: string) => {
-    const split = splitClozePoint(pt);
-    const front = split ? split.lead.replace(/[：:——]+$/, '').trim() : `${secHeading}`;
-    const back = split ? split.masked : pt;
+  const addItemToSrs = async (chapterTitle: string, secHeading: string, item: SeniorGuideItem, key: string) => {
+    const front = item.lead
+      ? item.lead
+      : splitClozePoint(item.text)?.lead.replace(/[：:——]+$/, '').trim() || secHeading;
+    const back = item.lead ? item.body : splitClozePoint(item.text)?.masked || item.text;
     setAddingKey(key);
     try {
       await api.noteToCard({
@@ -357,7 +683,7 @@ const SeniorGuideReader: React.FC<SeniorGuideReaderProps> = ({
         topic: chapterTitle,
         front,
         back,
-        source_ref: `${guide.title} · ${chapterTitle}`,
+        source_ref: `${guide.title} · ${chapterTitle}${item.page ? ` P.${item.page}` : ''}`,
       });
       toast('已加入今日 SRS 记忆队列', 'ok');
       onRefresh?.();
@@ -368,9 +694,66 @@ const SeniorGuideReader: React.FC<SeniorGuideReaderProps> = ({
     }
   };
 
+  const renderClozeOrMath = (item: SeniorGuideItem, key: string) => {
+    const isRevealed = revealedKeys.has(key);
+    const hasStructuredLead = Boolean(item.lead && item.body);
+    const fallbackSplit = !hasStructuredLead && clozeMode ? splitClozePoint(item.body) : null;
+
+    if (clozeMode && (hasStructuredLead || fallbackSplit)) {
+      const cue = hasStructuredLead ? item.lead : fallbackSplit!.lead;
+      const hiddenText = hasStructuredLead ? item.body : fallbackSplit!.masked;
+      return (
+        <span>
+          <strong className="font-semibold text-[var(--text)]">{cue}</strong>
+          {hasStructuredLead ? '：' : ' '}
+          {isRevealed ? (
+            <button
+              type="button"
+              onClick={() => toggleReveal(key)}
+              className="inline text-left rounded px-1.5 py-0.5 cursor-pointer"
+              style={{ background: 'var(--success-bg)', color: 'var(--text)' }}
+              title="点击重新遮住"
+            >
+              <MathText text={hiddenText} glossary={glossary} />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => toggleReveal(key)}
+              className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-[6px] border border-dashed text-xs font-medium cursor-pointer"
+              style={{
+                borderColor: 'var(--action)',
+                background: 'var(--action-subtle)',
+                color: 'var(--action)',
+              }}
+            >
+              <Eye className="w-3 h-3" />
+              <span>点击核对（{hiddenText.length} 字）</span>
+            </button>
+          )}
+        </span>
+      );
+    }
+
+    if (hasStructuredLead) {
+      return (
+        <span>
+          <strong className="font-semibold text-[var(--text)]">{item.lead}：</strong>
+          <span className="text-[var(--text-secondary)]">
+            <MathText text={item.body} glossary={glossary} />
+          </span>
+        </span>
+      );
+    }
+
+    return <MathText text={item.body} glossary={glossary} />;
+  };
+
+  const hasPdf = Boolean(guide.pdf_doc_id);
+
   return (
     <div className="space-y-4">
-      {/* Guide Meta Banner */}
+      {/* Guide Meta Banner + 3-Way Mode Switcher */}
       <div className="rounded-[10px] border border-[var(--divider)] bg-[var(--surface)] p-4 flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -382,28 +765,82 @@ const SeniorGuideReader: React.FC<SeniorGuideReaderProps> = ({
             </span>
             <h3 className="text-[15px] font-bold text-[var(--text)]">{guide.title}</h3>
             <span className="text-xs text-[var(--text-muted)]">
-              · {guide.chapter_count} 章 · {guide.point_count} 条核心要点
+              · {guide.chapter_count} 章 · {guide.point_count} 条结构化要点
+              {guide.pdf_page_count ? ` · 原件 ${guide.pdf_page_count} 页` : ''}
             </span>
           </div>
           <p className="text-xs text-[var(--text-secondary)]">{guide.why_pick}</p>
         </div>
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => {
-              setClozeMode((v) => !v);
-              setRevealedKeys(new Set());
-            }}
-            className="h-8 px-3 rounded-[8px] border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-            style={
-              clozeMode
-                ? { background: 'var(--attention-bg)', borderColor: 'var(--attention)', color: 'var(--attention)' }
-                : { background: 'var(--bg-soft)', borderColor: 'var(--divider)', color: 'var(--text-secondary)' }
-            }
-          >
-            {clozeMode ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
-            <span>{clozeMode ? '关闭挖空遮罩' : '开启关键词挖空背诵'}</span>
-          </button>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {hasPdf && (
+            <div className="inline-flex rounded-[8px] border border-[var(--divider)] bg-[var(--bg-soft)] p-0.5">
+              <button
+                type="button"
+                onClick={() => setViewMode('notes')}
+                className="px-2.5 py-1 rounded-[6px] text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                style={
+                  viewMode === 'notes'
+                    ? { background: 'var(--surface)', color: 'var(--action)', fontWeight: 600, boxShadow: 'var(--shadow-1)' }
+                    : { color: 'var(--text-secondary)' }
+                }
+              >
+                <BookOpen className="w-3.5 h-3.5" />
+                <span>结构化笔记</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setViewMode('split');
+                  if (activeChapter?.page_start) setPdfPage(activeChapter.page_start);
+                }}
+                className="px-2.5 py-1 rounded-[6px] text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                style={
+                  viewMode === 'split'
+                    ? { background: 'var(--surface)', color: 'var(--action)', fontWeight: 600, boxShadow: 'var(--shadow-1)' }
+                    : { color: 'var(--text-secondary)' }
+                }
+              >
+                <Columns2 className="w-3.5 h-3.5" />
+                <span>左右对照 PDF</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setViewMode('pdf');
+                  if (activeChapter?.page_start) setPdfPage(activeChapter.page_start);
+                }}
+                className="px-2.5 py-1 rounded-[6px] text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                style={
+                  viewMode === 'pdf'
+                    ? { background: 'var(--surface)', color: 'var(--action)', fontWeight: 600, boxShadow: 'var(--shadow-1)' }
+                    : { color: 'var(--text-secondary)' }
+                }
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span>原版 PDF 图解</span>
+              </button>
+            </div>
+          )}
+
+          {viewMode !== 'pdf' && (
+            <button
+              type="button"
+              onClick={() => {
+                setClozeMode((v) => !v);
+                setRevealedKeys(new Set());
+              }}
+              className="h-8 px-3 rounded-[8px] border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+              style={
+                clozeMode
+                  ? { background: 'var(--attention-bg)', borderColor: 'var(--attention)', color: 'var(--attention)' }
+                  : { background: 'var(--bg-soft)', borderColor: 'var(--divider)', color: 'var(--text-secondary)' }
+              }
+            >
+              {clozeMode ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+              <span>{clozeMode ? '关闭挖空遮罩' : '开启关键词挖空背诵'}</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -412,21 +849,27 @@ const SeniorGuideReader: React.FC<SeniorGuideReaderProps> = ({
           当前关键词「{searchQuery}」在本份学长精编中无匹配条目。
         </div>
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-[260px_minmax(0,1fr)] gap-4 items-start">
+        <div
+          className={`grid grid-cols-1 gap-4 items-start ${
+            viewMode === 'split'
+              ? 'xl:grid-cols-[210px_minmax(0,1fr)_minmax(380px,46%)] lg:grid-cols-[200px_minmax(0,1fr)]'
+              : 'lg:grid-cols-[240px_minmax(0,1fr)]'
+          }`}
+        >
           {/* Left Chapter Rail */}
-          <div className="rounded-[10px] border border-[var(--divider)] bg-[var(--surface)] p-2.5 lg:sticky lg:top-16 max-h-[68vh] overflow-y-auto space-y-1">
-            <div className="px-2 py-1 text-[11px] font-semibold text-[var(--text-muted)] uppercase tracking-wide">
-              章节目录（{visibleChapters.length}）
+          <div className="rounded-[10px] border border-[var(--divider)] bg-[var(--surface)] p-2.5 lg:sticky lg:top-16 max-h-[70vh] overflow-y-auto space-y-1">
+            <div className="px-2 py-1 text-[11px] font-semibold text-[var(--text-muted)] uppercase tracking-wide flex items-center justify-between">
+              <span>章节目录（{visibleChapters.length}）</span>
+              {hasPdf && <span className="font-mono text-[10px]">页码同步</span>}
             </div>
             {visibleChapters.map((ch) => {
               const active = activeChapter?.id === ch.id;
-              const count = ch.sections.reduce((acc, s) => acc + s.points.length, 0);
               return (
                 <button
                   key={ch.id}
                   type="button"
-                  onClick={() => setSelectedChapterId(ch.id)}
-                  className="w-full text-left px-2.5 py-2 rounded-[8px] text-xs transition-colors flex items-center justify-between gap-2 cursor-pointer"
+                  onClick={() => handleSelectChapter(ch)}
+                  className="w-full text-left px-2.5 py-2 rounded-[8px] text-xs transition-colors flex items-center justify-between gap-1.5 cursor-pointer"
                   style={
                     active
                       ? { background: 'var(--action-subtle)', color: 'var(--action)', fontWeight: 600 }
@@ -434,22 +877,40 @@ const SeniorGuideReader: React.FC<SeniorGuideReaderProps> = ({
                   }
                 >
                   <span className="truncate">{ch.title}</span>
-                  <span className="text-[10.5px] font-mono tabular-nums opacity-75 shrink-0">{count}</span>
+                  {ch.page_start ? (
+                    <span className="text-[10px] font-mono tabular-nums opacity-75 shrink-0">
+                      P.{ch.page_start}
+                    </span>
+                  ) : null}
                 </button>
               );
             })}
           </div>
 
-          {/* Right Chapter Content */}
-          {activeChapter && (
+          {/* Center Structured Hierarchical Notes (shown in 'notes' and 'split') */}
+          {viewMode !== 'pdf' && activeChapter && (
             <div className="space-y-3 min-w-0">
               <div className="rounded-[10px] border border-[var(--divider)] bg-[var(--surface)] px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h4 className="text-[16px] font-bold text-[var(--text)]">{activeChapter.title}</h4>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h4 className="text-[16px] font-bold text-[var(--text)]">{activeChapter.title}</h4>
+                    {activeChapter.page_start && hasPdf && (
+                      <button
+                        type="button"
+                        onClick={() => jumpToOriginalPage(activeChapter.page_start!)}
+                        className="px-2 py-0.5 rounded-[6px] border border-[var(--divider)] bg-[var(--bg-soft)] text-[11px] font-mono text-[var(--action)] hover:border-[var(--action)] cursor-pointer"
+                        title="在右侧原版 PDF 查看本页完整公式与插图"
+                      >
+                        原件 P.{activeChapter.page_start}
+                        {activeChapter.page_end && activeChapter.page_end > activeChapter.page_start
+                          ? `–${activeChapter.page_end}`
+                          : ''}
+                      </button>
+                    )}
+                  </div>
                   <p className="text-xs text-[var(--text-muted)] mt-0.5">
-                    共 {activeChapter.sections.length} 个小节 ·{' '}
-                    {activeChapter.sections.reduce((a, s) => a + s.points.length, 0)} 条精编笔记
-                    {clozeMode ? ' · 点击任意虚线遮罩块即可核对答案' : ''}
+                    已自动缝合 PDF 断行并按多级逻辑分层 · 点击任意条目右侧页码可直达原版图解页
+                    {clozeMode ? ' · 挖空模式已开启' : ''}
                   </p>
                 </div>
                 {onAskGpt && (
@@ -458,7 +919,7 @@ const SeniorGuideReader: React.FC<SeniorGuideReaderProps> = ({
                     onClick={() => {
                       const digest = activeChapter.sections
                         .slice(0, 6)
-                        .map((s) => `【${s.heading}】\n${s.points.slice(0, 8).join('\n')}`)
+                        .map((s) => `【${s.heading}】\n${s.points.slice(0, 10).join('\n')}`)
                         .join('\n\n')
                         .slice(0, 2600);
                       onAskGpt({
@@ -477,105 +938,209 @@ const SeniorGuideReader: React.FC<SeniorGuideReaderProps> = ({
                 )}
               </div>
 
-              {activeChapter.sections.map((sec) => (
-                <section
-                  key={sec.id}
-                  className="rounded-[10px] border border-[var(--divider)] bg-[var(--surface)] overflow-hidden"
-                >
-                  <div className="px-4 py-2.5 bg-[var(--bg-soft)] border-b border-[var(--divider)] flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span
-                        className="w-1.5 h-4 rounded-full shrink-0"
-                        style={{ background: courseDotColor(guide.course) }}
-                      />
-                      <h5 className="text-[13.5px] font-bold text-[var(--text)] truncate">{sec.heading}</h5>
-                      <span className="text-[11px] font-mono text-[var(--text-muted)] shrink-0">
-                        ({sec.points.length})
-                      </span>
-                    </div>
-                    {onAskGpt && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onAskGpt({
-                            displayLabel: `讲透：${sec.heading}`,
-                            prompt: `请把学长资料中的「${sec.heading}」用大白话+生活例子讲透，并标出考试最可能怎么出选择题和简答题。`,
-                            extraContext: sec.points.slice(0, 14).join('\n').slice(0, 1800),
-                          })
-                        }
-                        className="px-2 py-1 rounded-[6px] text-[11px] font-medium text-[var(--action)] hover:bg-[var(--action-subtle)] inline-flex items-center gap-1 shrink-0 cursor-pointer"
-                      >
-                        <Sparkles className="w-3 h-3" />
-                        问 AI
-                      </button>
-                    )}
-                  </div>
+              {activeChapter.sections.map((sec) => {
+                const items: SeniorGuideItem[] =
+                  sec.items && sec.items.length > 0
+                    ? sec.items
+                    : sec.points.map((pt, idx) => ({
+                        id: `${sec.id}-fb-${idx}`,
+                        level: 1,
+                        kind: 'item',
+                        marker: '•',
+                        lead: '',
+                        body: pt,
+                        text: pt,
+                        page: sec.page_start || activeChapter.page_start || 1,
+                      }));
 
-                  <ul className="divide-y divide-[var(--divider)]/60">
-                    {sec.points.map((pt, idx) => {
-                      const ptKey = `${sec.id}-${idx}`;
-                      const cloze = clozeMode ? splitClozePoint(pt) : null;
-                      const isRevealed = revealedKeys.has(ptKey);
-                      return (
-                        <li
-                          key={ptKey}
-                          className="px-4 py-2.5 text-[13.5px] leading-relaxed text-[var(--text)] hover:bg-[var(--bg-soft)]/60 group flex items-start justify-between gap-3"
-                        >
-                          <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                            <span className="text-[11px] font-mono text-[var(--text-muted)] mt-0.5 w-5 shrink-0 tabular-nums">
-                              {idx + 1}.
-                            </span>
-                            <div className="min-w-0 flex-1">
-                              {cloze ? (
-                                <span>
-                                  <span className="font-semibold text-[var(--text)]">{cloze.lead}</span>{' '}
-                                  {isRevealed ? (
-                                    <button
-                                      type="button"
-                                      onClick={() => toggleReveal(ptKey)}
-                                      className="inline text-left rounded px-1.5 py-0.5 cursor-pointer"
-                                      style={{ background: 'var(--success-bg)', color: 'var(--text)' }}
-                                      title="点击重新遮住"
-                                    >
-                                      <MathText text={cloze.masked} glossary={glossary} />
-                                    </button>
-                                  ) : (
-                                    <button
-                                      type="button"
-                                      onClick={() => toggleReveal(ptKey)}
-                                      className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-[6px] border border-dashed text-xs font-medium cursor-pointer transition-colors"
-                                      style={{
-                                        borderColor: 'var(--action)',
-                                        background: 'var(--action-subtle)',
-                                        color: 'var(--action)',
-                                      }}
-                                    >
-                                      <Eye className="w-3 h-3" />
-                                      <span>点击揭晓（{cloze.masked.length} 字）</span>
-                                    </button>
-                                  )}
-                                </span>
-                              ) : (
-                                <MathText text={pt} glossary={glossary} />
-                              )}
-                            </div>
-                          </div>
+                return (
+                  <section
+                    key={sec.id}
+                    className="rounded-[10px] border border-[var(--divider)] bg-[var(--surface)] overflow-hidden"
+                  >
+                    <div className="px-4 py-2.5 bg-[var(--bg-soft)] border-b border-[var(--divider)] flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="w-1.5 h-4 rounded-full shrink-0"
+                          style={{ background: courseDotColor(guide.course) }}
+                        />
+                        <h5 className="text-[14px] font-bold text-[var(--text)] truncate">{sec.heading}</h5>
+                        {sec.page_start && hasPdf && (
                           <button
                             type="button"
-                            disabled={addingKey === ptKey}
-                            onClick={() => addPointToSrs(activeChapter.title, sec.heading, pt, ptKey)}
-                            title="转为今日 SRS 速记卡"
-                            className="opacity-0 group-hover:opacity-100 focus:opacity-100 px-2 py-0.5 rounded-[6px] border border-[var(--divider)] bg-[var(--surface)] text-[11px] text-[var(--text-muted)] hover:text-[var(--action)] hover:border-[var(--action)] shrink-0 inline-flex items-center gap-1 transition-opacity cursor-pointer"
+                            onClick={() => jumpToOriginalPage(sec.page_start!)}
+                            className="px-1.5 py-0.5 rounded bg-[var(--surface)] border border-[var(--divider)] text-[10.5px] font-mono text-[var(--text-muted)] hover:text-[var(--action)] hover:border-[var(--action)] shrink-0 cursor-pointer"
                           >
-                            <PlusCircle className="w-3 h-3" />
-                            <span>制卡</span>
+                            P.{sec.page_start}
                           </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </section>
-              ))}
+                        )}
+                      </div>
+                      {onAskGpt && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onAskGpt({
+                              displayLabel: `讲透：${sec.heading}`,
+                              prompt: `请把学长资料中的「${sec.heading}」用大白话+生活例子讲透，并标出考试最可能怎么出选择题和简答题。`,
+                              extraContext: sec.points.slice(0, 16).join('\n').slice(0, 1800),
+                            })
+                          }
+                          className="px-2 py-1 rounded-[6px] text-[11px] font-medium text-[var(--action)] hover:bg-[var(--action-subtle)] inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                        >
+                          <Sparkles className="w-3 h-3" />
+                          问 AI
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="p-4 space-y-2">
+                      {items.map((item) => {
+                        const rowActions = (
+                          <div className="opacity-0 group-hover:opacity-100 focus-within:opacity-100 flex items-center gap-1 shrink-0 transition-opacity">
+                            {hasPdf && item.page > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => jumpToOriginalPage(item.page)}
+                                title={`对照原版 PDF 第 ${item.page} 页`}
+                                className="px-1.5 py-0.5 rounded-[5px] border border-[var(--divider)] bg-[var(--surface)] text-[10.5px] font-mono text-[var(--text-muted)] hover:text-[var(--action)] hover:border-[var(--action)] cursor-pointer"
+                              >
+                                P.{item.page}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={addingKey === item.id}
+                              onClick={() => addItemToSrs(activeChapter.title, sec.heading, item, item.id)}
+                              title="转为今日 SRS 速记卡"
+                              className="px-1.5 py-0.5 rounded-[5px] border border-[var(--divider)] bg-[var(--surface)] text-[10.5px] text-[var(--text-muted)] hover:text-[var(--action)] hover:border-[var(--action)] inline-flex items-center gap-0.5 cursor-pointer"
+                            >
+                              <PlusCircle className="w-3 h-3" />
+                              <span>制卡</span>
+                            </button>
+                          </div>
+                        );
+
+                        if (item.kind === 'group') {
+                          return (
+                            <div
+                              key={item.id}
+                              className="pt-2.5 first:pt-0 pb-1 border-b border-[var(--divider)]/70 flex items-center justify-between gap-2 group"
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                {item.marker && (
+                                  <span
+                                    className="px-1.5 py-0.5 rounded-[5px] text-[11px] font-bold shrink-0"
+                                    style={{ background: 'var(--action-subtle)', color: 'var(--action)' }}
+                                  >
+                                    {item.marker}
+                                  </span>
+                                )}
+                                <span className="text-[14px] font-bold text-[var(--text)]">
+                                  <MathText text={item.body} glossary={glossary} />
+                                </span>
+                              </div>
+                              {hasPdf && item.page > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => jumpToOriginalPage(item.page)}
+                                  className="opacity-0 group-hover:opacity-100 px-1.5 py-0.5 rounded text-[10.5px] font-mono text-[var(--text-muted)] hover:text-[var(--action)] cursor-pointer"
+                                >
+                                  P.{item.page}
+                                </button>
+                              )}
+                            </div>
+                          );
+                        }
+
+                        if (item.kind === 'subhead') {
+                          return (
+                            <div
+                              key={item.id}
+                              className="ml-1.5 pt-1.5 pb-0.5 flex items-start justify-between gap-2 group"
+                            >
+                              <div className="flex items-start gap-2 min-w-0 flex-1 text-[13.5px] leading-relaxed">
+                                {item.marker ? (
+                                  <span
+                                    className="px-1.5 py-0.2 rounded text-[11px] font-mono font-bold uppercase mt-0.5 shrink-0"
+                                    style={{ background: 'var(--bg-alt)', color: 'var(--text)' }}
+                                  >
+                                    {item.marker}
+                                  </span>
+                                ) : (
+                                  <span
+                                    className="w-1.5 h-1.5 rounded-full mt-2 shrink-0"
+                                    style={{ background: courseDotColor(guide.course) }}
+                                  />
+                                )}
+                                <div className="min-w-0 flex-1 font-semibold text-[var(--text)]">
+                                  {renderClozeOrMath(item, item.id)}
+                                </div>
+                              </div>
+                              {rowActions}
+                            </div>
+                          );
+                        }
+
+                        if (item.kind === 'note') {
+                          return (
+                            <div
+                              key={item.id}
+                              className="ml-3.5 px-3 py-2 rounded-[8px] bg-[var(--bg-soft)] border border-[var(--divider)]/75 text-[13px] leading-relaxed text-[var(--text-secondary)] flex items-start justify-between gap-2 group"
+                            >
+                              <div className="min-w-0 flex-1">{renderClozeOrMath(item, item.id)}</div>
+                              {rowActions}
+                            </div>
+                          );
+                        }
+
+                        const isDeep = item.kind === 'subitem' || item.level >= 2;
+                        return (
+                          <div
+                            key={item.id}
+                            className={`${
+                              item.kind === 'subitem'
+                                ? 'ml-7 pl-3 border-l border-[var(--divider)]'
+                                : 'ml-3 pl-3 border-l-2'
+                            } py-1 rounded-r-[6px] hover:bg-[var(--bg-soft)]/70 flex items-start justify-between gap-2 group transition-colors`}
+                            style={
+                              item.kind !== 'subitem'
+                                ? { borderColor: isDeep ? 'var(--action-subtle)' : courseDotColor(guide.course) }
+                                : undefined
+                            }
+                          >
+                            <div className="flex items-start gap-2 min-w-0 flex-1 text-[13.5px] leading-relaxed">
+                              <span
+                                className="text-[12px] font-semibold mt-0.5 shrink-0 select-none"
+                                style={{ color: item.kind === 'subitem' ? 'var(--text-muted)' : 'var(--action)' }}
+                              >
+                                {item.marker || '•'}
+                              </span>
+                              <div className="min-w-0 flex-1 text-[var(--text)]">
+                                {renderClozeOrMath(item, item.id)}
+                              </div>
+                            </div>
+                            {rowActions}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </section>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Right / Full Original HD PDF Pane */}
+          {hasPdf && guide.pdf_doc_id && (viewMode === 'split' || viewMode === 'pdf') && (
+            <div className={viewMode === 'split' ? 'lg:sticky lg:top-16 min-w-0' : 'min-w-0'}>
+              <SeniorPdfPane
+                docId={guide.pdf_doc_id}
+                page={pdfPage}
+                onPageChange={setPdfPage}
+                chapterPageStart={activeChapter?.page_start}
+                chapterTitle={activeChapter?.title}
+                compact={viewMode === 'split'}
+              />
             </div>
           )}
         </div>
@@ -787,6 +1352,8 @@ export const SeniorVaultView: React.FC<SeniorVaultViewProps> = ({
   const [defFlippedIds, setDefFlippedIds] = useState<Set<string>>(new Set());
   const [defPage, setDefPage] = useState(1);
   const [defAddingId, setDefAddingId] = useState<string | null>(null);
+  const [showChaPdf, setShowChaPdf] = useState(false);
+  const [chaPdfPage, setChaPdfPage] = useState(1);
 
   // Dev Timeline state
   const [timelineShowMermaid, setTimelineShowMermaid] = useState(false);
@@ -2046,8 +2613,27 @@ export const SeniorVaultView: React.FC<SeniorVaultViewProps> = ({
                       {defRevealAll ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
                       <span>{defRevealAll ? '全部盖住自测' : '全部翻开速览'}</span>
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowChaPdf((v) => !v)}
+                      className="h-7 px-2.5 rounded-[7px] border text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                      style={
+                        showChaPdf
+                          ? { background: 'var(--action-subtle)', borderColor: 'var(--action)', color: 'var(--action)' }
+                          : { background: 'var(--surface)', borderColor: 'var(--divider)', color: 'var(--text-secondary)' }
+                      }
+                    >
+                      <FileText className="w-3 h-3" />
+                      <span>{showChaPdf ? '收起查一畅原版 PDF' : '查看查一畅 13 页原版 PDF'}</span>
+                    </button>
                   </div>
                 </div>
+
+                {showChaPdf && (
+                  <div className="pt-2 border-t border-[var(--divider)]">
+                    <SeniorPdfPane docId="dev-defs-cha" page={chaPdfPage} onPageChange={setChaPdfPage} />
+                  </div>
+                )}
 
                 {/* Chapter filter pills */}
                 <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-[var(--divider)]">
